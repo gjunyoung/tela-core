@@ -7,7 +7,7 @@ String buildTelaAiGuide({required bool english, required String baseUrl}) {
 const _chineseGuide = r'''
 # Tela Core 使用说明（给 AI）
 
-你在协助操作本机的 Tela Core。Tela Core 是官方 Tela（sfumato-ai/tela）的本地控制面和桌面管理应用：它管理一个本机 Tela serve 引擎（也可以连接已有 Tela），代理官方 HTTP 接口（图片、视频、模型、健康检查等），并把 Tela CLI 的 render、refmod、pull、quantize、doctor 作为任务排队执行。Tela Core 不是模型本身；真正执行推理的是 Tela 引擎。
+你在协助操作本机的 Tela Core。Tela Core 是一个非官方社区项目，为官方 Tela（sfumato-ai/tela）提供本地控制面和桌面管理：它管理一个本机 Tela serve 引擎（也可以连接已有 Tela），代理官方 HTTP 接口（图片、视频、模型、健康检查等），并把 Tela CLI 的 render、refmod、pull、quantize、doctor 作为任务排队执行。Tela Core 不是模型本身；真正执行推理的是 Tela 引擎。
 
 ## 当前实例
 - Core API：{baseUrl}
@@ -49,7 +49,7 @@ const _chineseGuide = r'''
 const _englishGuide = r'''
 # Tela Core guide (for AI)
 
-You are helping operate Tela Core on this machine. Tela Core is the local control plane and desktop manager for the official Tela engine (sfumato-ai/tela). It manages a local Tela serve engine (or connects to an existing Tela), proxies the official HTTP API (images, videos, models, health, ...), and queues Tela CLI commands (render, refmod, pull, quantize, doctor) as tasks. Tela Core is not a model; the Tela engine performs inference.
+You are helping operate Tela Core on this machine. Tela Core is an unofficial community project: a local control plane and desktop manager for the official Tela engine (sfumato-ai/tela). It manages a local Tela serve engine (or connects to an existing Tela), proxies the official HTTP API (images, videos, models, health, ...), and queues Tela CLI commands (render, refmod, pull, quantize, doctor) as tasks. Tela Core is not a model; the Tela engine performs inference.
 
 ## Current instance
 - Core API: {baseUrl}

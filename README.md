@@ -1,6 +1,8 @@
 # Tela Core
 
-**Tela Core 0.3.0** is a local control plane and desktop management app for the official capabilities of [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela).
+**Tela Core 0.3.0** is an unofficial community control plane and desktop management app for [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela). It wraps Tela's public CLI and HTTP APIs; it is not a Tela fork and does not ship the Tela engine.
+
+> **Unofficial project.** Tela is a project of ScrapeGraphAI Inc. (Sfumato AI). Tela Core is not affiliated with, sponsored by, or endorsed by Sfumato AI or the Tela project. The Tela name and T mark are used only to identify the upstream engine and do not imply endorsement. Tela is licensed separately under BUSL-1.1; Tela Core does not redistribute Tela or its model weights.
 
 Core exposes two official capability layers:
 
@@ -8,6 +10,14 @@ Core exposes two official capability layers:
 - **B — Tela CLI-only tasks**: `render`, `refmod`, `pull`, `quantize` and `doctor`.
 
 Core does not import Tela Workbench pages, versions, model combinations or settings. `dsh-tela-workbench` remains untouched and can adapt as a client later.
+
+## Relationship to Tela
+
+Tela Core is a control and management layer, not a Tela fork. It starts or attaches to an official Tela executable and uses Tela's public CLI and HTTP server. Tela handles model loading and inference; Tela Core adds the local HTTP control plane, profile registry, runtime switching, resource limits, task queue, logging and the desktop UI.
+
+Tela is released by Sfumato AI under the Business Source License 1.1 (BUSL-1.1), not under this project's UI license. Tela Core does not bundle Tela. Review the [Tela license](https://github.com/sfumato-ai/tela/blob/main/LICENSE) and [commercial licensing terms](https://github.com/sfumato-ai/tela#license) before using Tela; the free production-use grant has financial thresholds and conditions. This is not legal advice.
+
+Generation-focused community UIs listed by the Tela project include [Tela Workspace](https://github.com/mangfufu/tela-workspace) and [Tela WebUI](https://github.com/MarsSovereign/Tela-WebUI). Tela Core focuses on engine and model-profile administration instead: per-use default profiles, fine-tuned checkpoint and LoRA stacks, engine lifecycle, resource budgets, task history, logs and an HTTP control surface for other clients.
 
 ## Product shape
 
@@ -28,6 +38,7 @@ See [docs/DESKTOP.md](docs/DESKTOP.md) for the desktop architecture, first-run f
 For the Tela engine and Core service:
 
 - Tela **≥ 0.5.26**
+- Tela must be installed and used under its own license; it is not bundled with Tela Core.
 - Node.js **≥ 22** for headless Core and development
 - `ffmpeg` / `ffprobe` for Tela media features
 
@@ -263,8 +274,8 @@ npm run smoke:sidecar
 
 Current automated coverage includes:
 
-- Core: **47 tests** — official A surface, auth, streaming, CORS; engine startup/reuse/version checks with and without profiles; use-tagged profile routing and managed engine switching; request-level runtime and video use headers; legacy profile migration and seed cleanup; model asset scanning; current LoRA storage and per-request LoRA injection; defaults CRUD; B tasks and output limitations; render profile merging; config API and redaction; shutdown; sidecar/CLI lifecycle.
-- Flutter: **22 tests** — Core API client and error parsing, profile use tags and editor behavior, profile startup-argument parsing for LoRA/custom sigma, dashboard layout, config-based connection, app-owned Core process launch/restart/stop, first-run config creation, native path-picker behavior, real-data shell, navigation, and task/log rendering.
+- Core: **55 tests** — official A surface, auth, streaming, CORS; engine startup/reuse/version checks with and without profiles; use-tagged profile routing and managed engine switching; request-level runtime and video use headers; legacy profile migration and seed cleanup; model asset scanning; current LoRA storage and per-request LoRA injection; defaults CRUD; B tasks and output limitations; render profile merging; config API and redaction; shutdown; sidecar/CLI lifecycle.
+- Flutter: **33 tests** — Core API client and error parsing, profile use tags and editor behavior, profile startup-argument parsing for LoRA/custom sigma, dashboard layout, config-based connection, app-owned Core process launch/restart/stop, first-run config creation, native path-picker behavior, real-data shell, navigation, task/log rendering, system-locale Chinese/English switching, and the copyable AI guide.
 
 The installed Tela 0.5.26 engine has also been smoke-tested against Core:
 

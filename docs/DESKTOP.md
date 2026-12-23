@@ -1,8 +1,8 @@
 # Tela Core desktop
 
-The desktop app is a Flutter management shell for Tela Core. Its interaction and component style use **Flutter + prism_ui 0.2.0**; it does not use FlClash branding, logos or assets. The desktop UI is licensed under GPL-3.0; see `ui/LICENSE` and `ui/THIRD_PARTY_NOTICES.md`.
+The desktop app is a Flutter management shell for Tela Core. Tela Core is an unofficial community project, not affiliated with or endorsed by Sfumato AI. Tela is licensed separately under BUSL-1.1 and is not bundled with this app. The desktop app's interaction and component style use **Flutter + prism_ui 0.2.0**; it does not use FlClash branding, logos or assets. The desktop UI is licensed under GPL-3.0; see `ui/LICENSE` and `ui/THIRD_PARTY_NOTICES.md`.
 
-The app icon and first-run branding use Tela's own T mark. The source image is `ui/assets/branding/tela-logo.png`; the Windows multi-size ICO is regenerated from it at `ui/windows/runner/resources/app_icon.ico`.
+The app icon and first-run branding use Tela's own T mark to identify the upstream engine; this implies no affiliation or endorsement. The source image is `ui/assets/branding/tela-logo.png`; the Windows multi-size ICO is regenerated from it at `ui/windows/runner/resources/app_icon.ico`.
 
 ## Form factor
 
