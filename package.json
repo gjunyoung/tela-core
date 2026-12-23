@@ -1,0 +1,23 @@
+{
+  "name": "tela-core",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Local control plane for the sfumato-ai/tela inference engine.",
+  "scripts": {
+    "start": "node src/v2/cli.js serve",
+    "test": "node --test test/*.test.mjs",
+    "build:sidecar": "node scripts/build-sidecar.mjs",
+    "smoke:sidecar": "node scripts/smoke-sidecar.mjs"
+  },
+  "bin": {
+    "tela-core": "src/v2/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6"
+  }
+}

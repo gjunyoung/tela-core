@@ -1,0 +1,101 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tela_core_ui/src/core_api.dart';
+import 'package:tela_core_ui/src/core_launch.dart';
+import 'package:tela_core_ui/src/core_process.dart';
+import 'package:tela_core_ui/src/core_setup.dart';
+
+Future<int> _freePort() async {
+  final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  final port = socket.port;
+  await socket.close();
+  return port;
+}
+
+String _nodeProgram() {
+  final override = Platform.environment['TELA_CORE_NODE'];
+  if (override != null && override.trim().isNotEmpty) return override.trim();
+  if (Platform.isWindows) {
+    final found = Process.runSync('where', ['node']);
+    if (found.exitCode == 0) {
+      final first = found.stdout
+          .toString()
+          .split(RegExp(r'\r?\n'))
+          .firstWhere((line) => line.trim().isNotEmpty, orElse: () => '');
+      if (first.trim().isNotEmpty) return first.trim();
+    }
+  }
+  return 'node';
+}
+
+void main() {
+  test(
+    'CoreSetupRunner creates a valid config that the Core process can load',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'tela-core-setup-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final separator = Platform.pathSeparator;
+      final configPath = '${directory.path}${separator}config.json';
+      final fakeTela = File('${directory.path}${separator}tela.exe');
+      await fakeTela.writeAsString('fake');
+      final corePort = await _freePort();
+      final cli = File('../src/v2/cli.js').absolute;
+      final spec = CoreLaunchSpec(
+        program: _nodeProgram(),
+        arguments: [cli.path, 'serve', '--config', configPath],
+        label: 'test setup Core',
+      );
+      final input = CoreSetupInput(
+        mode: 'managed',
+        telaExe: fakeTela.path,
+        modelsDir: '',
+        telaHost: '127.0.0.1',
+        telaPort: 8765,
+        baseUrl: '',
+        apiKey: '',
+        serverHost: '127.0.0.1',
+        serverPort: corePort,
+        dataDir: directory.path,
+      );
+
+      final initArgs = CoreSetupRunner.initArguments(
+        spec: spec,
+        configPath: configPath,
+        input: input,
+      );
+      expect(initArgs, contains('init'));
+      expect(initArgs, contains('--force'));
+
+      await CoreSetupRunner.createConfig(
+        spec: spec,
+        configPath: configPath,
+        input: input,
+      );
+      final configJson = jsonDecode(await File(configPath).readAsString());
+      expect(configJson['schemaVersion'], 2);
+      expect(configJson['server']['port'], corePort);
+      expect(configJson['tela']['mode'], 'managed');
+      expect(configJson['tela']['exe'], fakeTela.absolute.path);
+      expect(configJson['server']['token'], isA<String>());
+      expect((configJson['server']['token'] as String).isNotEmpty, isTrue);
+
+      final api = CoreApiClient(
+        baseUrl: 'http://127.0.0.1:$corePort',
+        token: configJson['server']['token'] as String,
+      );
+      final manager = CoreProcessManager(api: api, spec: spec);
+      addTearDown(() async {
+        await manager.stop();
+      });
+      await manager.start();
+      final status = await api.fetchStatus();
+      expect(status.version, '0.3.0');
+      await manager.stop();
+      await expectLater(api.fetchStatus(), throwsA(isA<CoreApiException>()));
+    },
+  );
+}
