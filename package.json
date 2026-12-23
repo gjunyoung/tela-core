@@ -2,6 +2,7 @@
   "name": "tela-core",
   "version": "0.3.0",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "description": "Local control plane for the sfumato-ai/tela inference engine.",
   "scripts": {

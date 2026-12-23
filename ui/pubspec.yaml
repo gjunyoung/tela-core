@@ -1,5 +1,6 @@
 name: tela_core_ui
 description: "Tela Core desktop management UI."
+# License: GPL-3.0-only. See ../LICENSE and LICENSE in this directory.
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev

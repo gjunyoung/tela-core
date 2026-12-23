@@ -15,7 +15,7 @@ Core does not import Tela Workbench pages, versions, model combinations or setti
 
 Tela Core is a control and management layer, not a Tela fork. It starts or attaches to an official Tela executable and uses Tela's public CLI and HTTP server. Tela handles model loading and inference; Tela Core adds the local HTTP control plane, profile registry, runtime switching, resource limits, task queue, logging and the desktop UI.
 
-Tela is released by Sfumato AI under the Business Source License 1.1 (BUSL-1.1), not under this project's UI license. Tela Core does not bundle Tela. Review the [Tela license](https://github.com/sfumato-ai/tela/blob/main/LICENSE) and [commercial licensing terms](https://github.com/sfumato-ai/tela#license) before using Tela; the free production-use grant has financial thresholds and conditions. This is not legal advice.
+Tela is released by Sfumato AI under the Business Source License 1.1 (BUSL-1.1), not under this project's license. Tela Core does not bundle Tela. Review the [Tela license](https://github.com/sfumato-ai/tela/blob/main/LICENSE) and [commercial licensing terms](https://github.com/sfumato-ai/tela#license) before using Tela; the free production-use grant has financial thresholds and conditions. This is not legal advice.
 
 Generation-focused community UIs listed by the Tela project include [Tela Workspace](https://github.com/mangfufu/tela-workspace) and [Tela WebUI](https://github.com/MarsSovereign/Tela-WebUI). Tela Core focuses on engine and model-profile administration instead: per-use default profiles, fine-tuned checkpoint and LoRA stacks, engine lifecycle, resource budgets, task history, logs and an HTTP control surface for other clients.
 
@@ -295,6 +295,10 @@ The Core sidecar is a standalone `tela-core.exe` built with Node SEA. The deskto
 
 See [docs/DESKTOP.md](docs/DESKTOP.md) for build, packaging, lifecycle and UI details and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the implementation map.
 
+## License
+
+Tela Core is licensed under **GPL-3.0-only**; see [LICENSE](LICENSE). Third-party components and the Flutter desktop UI's notices are documented in [ui/THIRD_PARTY_NOTICES.md](ui/THIRD_PARTY_NOTICES.md) and their own license files. Tela is a separate project with its own license and is not covered by this repository's license.
+
 ## Current boundaries
 
 - A stays a gateway to Tela's official serve semantics; it does not introduce a second async image/video job API.
@@ -303,4 +307,4 @@ See [docs/DESKTOP.md](docs/DESKTOP.md) for build, packaging, lifecycle and UI de
 - B task artifacts are whatever the official CLI produces; Core records logs/exit status only.
 - The Flutter UI is a management client. The full creative generation UI and deeper window chrome/tray integration are not part of the current phase.
 - The current desktop release is a portable ZIP; an installer with automatic Start Menu/desktop shortcuts is not included yet.
-- The desktop UI is GPL-3.0; see [ui/LICENSE](ui/LICENSE) and [ui/THIRD_PARTY_NOTICES.md](ui/THIRD_PARTY_NOTICES.md). FlClash branding/assets are not used.
+- FlClash branding/assets are not used.
