@@ -145,7 +145,7 @@ On systems where PowerShell blocks `npm.ps1` by execution policy, use `npm.cmd`.
 Core sidecar:
 
 ```powershell
-cd D:\DeepSeekHarness\Tela\tela-core
+cd path\to\tela-core
 npm install
 npm run build:sidecar
 npm run smoke:sidecar
@@ -156,7 +156,7 @@ This produces `dist\tela-core.exe` and verifies a real serve + shutdown round-tr
 Flutter:
 
 ```powershell
-cd D:\DeepSeekHarness\Tela\tela-core\ui
+cd ui
 flutter pub get
 flutter analyze
 flutter test
@@ -165,7 +165,7 @@ flutter test
 Windows desktop build:
 
 ```powershell
-cd D:\DeepSeekHarness\Tela\tela-core\ui
+cd ui
 flutter build windows --release
 ```
 
@@ -173,23 +173,23 @@ Then place the Core sidecar beside the Flutter release executable:
 
 ```powershell
 New-Item -ItemType Directory -Force `
-  D:\DeepSeekHarness\Tela\tela-core\ui\build\windows\x64\runner\Release\core
+  ui\build\windows\x64\runner\Release\core
 Copy-Item `
-  D:\DeepSeekHarness\Tela\tela-core\dist\tela-core.exe `
-  D:\DeepSeekHarness\Tela\tela-core\ui\build\windows\x64\runner\Release\core\tela-core.exe
+  dist\tela-core.exe `
+  ui\build\windows\x64\runner\Release\core\tela-core.exe
 ```
 
 Run:
 
 ```powershell
-D:\DeepSeekHarness\Tela\tela-core\ui\build\windows\x64\runner\Release\Tela Core.exe
+.\ui\build\windows\x64\runner\Release\Tela Core.exe
 ```
 
 Or run the packaging wrapper, which builds the sidecar if needed, runs the Flutter Windows release build, assembles `core\tela-core.exe` plus docs/licenses, and creates `dist\TelaCore-win64.zip`:
 
 ```powershell
-D:\DeepSeekHarness\Tela\tela-core\ui\tool\package_windows.cmd `
-  -Flutter D:\Tools\flutter\bin\flutter.bat
+.\ui\tool\package_windows.cmd `
+  -Flutter path\to\flutter\bin\flutter.bat
 ```
 
 Use the `.cmd` wrapper if PowerShell's execution policy blocks `.ps1` scripts. The underlying PowerShell script accepts `-SkipFlutterBuild` and `-SkipZip` for assembly-only work.
@@ -197,9 +197,9 @@ Use the `.cmd` wrapper if PowerShell's execution policy blocks `.ps1` scripts. T
 Development alternative to the sidecar:
 
 ```powershell
-$env:TELA_CORE_CLI = "D:\DeepSeekHarness\Tela\tela-core\src\v2\cli.js"
-$env:TELA_CORE_NODE = "C:\Program Files\nodejs\node.exe"
-cd D:\DeepSeekHarness\Tela\tela-core\ui
+$env:TELA_CORE_CLI = (Resolve-Path 'src\v2\cli.js').Path
+$env:TELA_CORE_NODE = 'path\to\node.exe'
+cd ui
 flutter run -d windows
 ```
 

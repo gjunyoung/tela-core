@@ -38,22 +38,21 @@ void main() {
     final zh = buildTelaAiGuide(
       english: false,
       baseUrl: 'http://127.0.0.1:17870',
-      configPath: r'C:\Users\tester\.tela\core\config.json',
     );
     expect(zh, contains('# Tela Core 使用说明（给 AI）'));
     expect(zh, contains('http://127.0.0.1:17870'));
     expect(zh, contains('X-Tela-Core-Use'));
     expect(zh, isNot(contains('{baseUrl}')));
+    expect(zh, isNot(contains('{configPath}')));
 
     final en = buildTelaAiGuide(
       english: true,
       baseUrl: 'http://127.0.0.1:17870',
-      configPath: r'C:\Users\tester\.tela\core\config.json',
     );
     expect(en, contains('# Tela Core guide (for AI)'));
     expect(en, contains('http://127.0.0.1:17870'));
     expect(en, contains('X-Tela-Core-Use'));
-    expect(en, isNot(contains('{configPath}')));
+    expect(en, isNot(contains('config.json')));
   });
 
   testWidgets('Tela Core follows the system locale', (tester) async {

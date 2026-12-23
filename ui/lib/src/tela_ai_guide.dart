@@ -1,14 +1,7 @@
 /// Builds the copyable AI reference for the current local Tela Core instance.
-String buildTelaAiGuide({
-  required bool english,
-  required String baseUrl,
-  required String configPath,
-}) {
+String buildTelaAiGuide({required bool english, required String baseUrl}) {
   final template = english ? _englishGuide : _chineseGuide;
-  return template
-      .trim()
-      .replaceAll('{baseUrl}', baseUrl)
-      .replaceAll('{configPath}', configPath);
+  return template.trim().replaceAll('{baseUrl}', baseUrl);
 }
 
 const _chineseGuide = r'''
@@ -18,7 +11,6 @@ const _chineseGuide = r'''
 
 ## 当前实例
 - Core API：{baseUrl}
-- 配置文件：{configPath}
 - 认证：除 /health、/livez、/readyz、/metrics 外，所有请求都需要 `Authorization: Bearer <token>`（或 `x-api-key: <token>`）。
 - 本说明不包含访问令牌。请从配置文件的 `server.token` 或环境变量 `TELA_CORE_TOKEN` 读取；不要把它交给无关的第三方。
 
@@ -41,7 +33,7 @@ const _chineseGuide = r'''
   `POST {baseUrl}/v1/videos`
   `Content-Type: application/json`
   `X-Tela-Core-Use: video.keyframe`
-  请求体：`{"prompt":"a quiet canal","first_frame":"C:/frames/first.png"}`
+  请求体：`{"prompt":"a quiet canal","first_frame":"frames/first.png"}`
 - 提交 render 任务：
   `POST {baseUrl}/v1/tasks`
   请求体：`{"command":"render","args":["--prompt","a quiet canal","-o","out.png"]}`
@@ -61,7 +53,6 @@ You are helping operate Tela Core on this machine. Tela Core is the local contro
 
 ## Current instance
 - Core API: {baseUrl}
-- Config file: {configPath}
 - Auth: every request except /health, /livez, /readyz, and /metrics needs `Authorization: Bearer <token>` (or `x-api-key: <token>`).
 - The access token is not included in this guide. Read it from `server.token` in the config file or the `TELA_CORE_TOKEN` environment variable; never share it with unrelated third parties.
 
@@ -84,7 +75,7 @@ You are helping operate Tela Core on this machine. Tela Core is the local contro
   `POST {baseUrl}/v1/videos`
   `Content-Type: application/json`
   `X-Tela-Core-Use: video.keyframe`
-  Body: `{"prompt":"a quiet canal","first_frame":"C:/frames/first.png"}`
+  Body: `{"prompt":"a quiet canal","first_frame":"frames/first.png"}`
 - Submit a render task:
   `POST {baseUrl}/v1/tasks`
   Body: `{"command":"render","args":["--prompt","a quiet canal","-o","out.png"]}`

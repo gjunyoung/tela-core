@@ -4633,7 +4633,6 @@ class _AiGuideButton extends StatelessWidget {
     final guide = buildTelaAiGuide(
       english: TelaStrings.current.isEnglish,
       baseUrl: controller.api.baseUrl,
-      configPath: controller.config?.configPath ?? controller.configPath,
     );
     final copied = await showFloatingDialog<bool>(
       context: context,

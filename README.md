@@ -46,7 +46,7 @@ If PowerShell blocks the `npm.ps1` shim, use `npm.cmd` for the commands below.
 Build requirements and commands are in [docs/DESKTOP.md](docs/DESKTOP.md). In short:
 
 ```powershell
-cd D:\DeepSeekHarness\Tela\tela-core
+cd path\to\tela-core
 npm install
 npm run build:sidecar
 
@@ -64,9 +64,9 @@ On first launch with no config, the app opens the setup wizard. It requires a Te
 ```powershell
 # 1. Create a Core config (schemaVersion 2)
 node src/v2/cli.js init `
-  --tela-exe D:\Tela\bin\tela.exe `
-  --models-dir D:\Tela\model `
-  --cache-dir D:\Tela\cache
+  --tela-exe path\to\tela.exe `
+  --models-dir path\to\models `
+  --cache-dir path\to\cache
 
 # 2. Print the Core token if a client needs it
 node src/v2/cli.js token
