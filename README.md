@@ -2,7 +2,7 @@
 
 **Tela Core 0.4.0** is an unofficial community control plane, agent CLI and desktop management app for [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela). It wraps Tela's public CLI and HTTP APIs; it is not a Tela fork.
 
-> **Unofficial project.** Tela is a project of ScrapeGraphAI Inc. (Sfumato AI). Tela Core is not affiliated with, sponsored by, or endorsed by Sfumato AI or the Tela project. The Tela name and T mark are used only to identify the upstream engine and do not imply endorsement. Tela is licensed separately under BUSL-1.1; Tela Core never bundles or redistributes model weights. Source checkouts and the standard desktop ZIP do not include the Tela engine; the optional `npm run build:offline` script builds a local full portable ZIP that downloads the official Tela release during build and keeps its BUSL-1.1 license files intact.
+> **Unofficial project.** Tela is a project of ScrapeGraphAI Inc. (Sfumato AI). Tela Core is not affiliated with, sponsored by, or endorsed by Sfumato AI or the Tela project. The Tela name and T mark are used only to identify the upstream engine and do not imply endorsement. Tela is licensed separately under BUSL-1.1; Tela Core never bundles or redistributes model weights. Source checkouts, the npm CLI package and the standard desktop ZIP do not include the Tela engine; the **prebuilt offline full portable ZIP on GitHub Releases** (and the `npm run build:offline` script) bundles the official Tela release with its BUSL-1.1 license files intact, plus `ffmpeg`/`ffprobe`, so you only need to download and configure model weights.
 
 Core exposes two official capability layers:
 
@@ -25,7 +25,7 @@ The desktop UI follows the operating system language (Simplified Chinese and Eng
 
 Tela Core is a control and management layer, not a Tela fork. It starts or attaches to an official Tela executable and uses Tela's public CLI and HTTP server. Tela handles model loading and inference; Tela Core adds the local HTTP control plane, profile registry, runtime switching, resource limits, task queue, logging and the desktop UI.
 
-Tela is released by Sfumato AI under the Business Source License 1.1 (BUSL-1.1), not under this project's license. Tela Core does not license Tela for you; the offline full bundle script fetches official Tela release binaries during local build and keeps their BUSL-1.1 license files alongside. Review the [Tela license](https://github.com/sfumato-ai/tela/blob/main/LICENSE) and [commercial licensing terms](https://github.com/sfumato-ai/tela#license) before using Tela; the free production-use grant has financial thresholds and conditions. This is not legal advice.
+Tela is released by Sfumato AI under the Business Source License 1.1 (BUSL-1.1), not under this project's license. Tela Core does not license Tela for you; the prebuilt offline full bundle on GitHub Releases (and the `npm run build:offline` script that fetches official Tela release binaries during build) keeps Tela's BUSL-1.1 license files alongside. Review the [Tela license](https://github.com/sfumato-ai/tela/blob/main/LICENSE) and [commercial licensing terms](https://github.com/sfumato-ai/tela#license) before using Tela; the free production-use grant has financial thresholds and conditions. This is not legal advice.
 
 Generation-focused community UIs listed by the Tela project include [Tela Workspace](https://github.com/mangfufu/tela-workspace) and [Tela WebUI](https://github.com/MarsSovereign/Tela-WebUI). Tela Core focuses on engine and model-profile administration instead: per-use default profiles, fine-tuned checkpoint and LoRA stacks, engine lifecycle, resource budgets, task history, logs and an HTTP control surface for other clients.
 
@@ -48,7 +48,7 @@ See [docs/DESKTOP.md](docs/DESKTOP.md) for the desktop architecture, first-run f
 For the Tela engine and Core service:
 
 - Tela **≥ 0.5.26**
-- Tela must be installed and used under its own license (BUSL-1.1). The standard build does not bundle Tela; the offline full bundle (`npm run build:offline`) embeds the official Tela green binary under `engine/tela/` with its license files preserved. Model weights are never bundled — the **「模型下载」** button immediately left of **「AI 说明书」** on the Dashboard opens clean source-format tables listing all model download links (China hf-mirror / global Hugging Face), VRAM tiers and `model\...` target subfolders.
+- Tela must be installed and used under its own license (BUSL-1.1). The standard slim ZIP does not bundle Tela; the **offline full bundle on GitHub Releases** (or built locally via `npm run build:offline`) embeds the official Tela binary under `engine/tela/` with its license files preserved. Model weights are never bundled — the **「模型下载」** button immediately left of **「AI 说明书」** on the Dashboard opens clean source-format tables listing all model download links (China hf-mirror / global Hugging Face), VRAM tiers and `model\...` target subfolders.
 - Node.js **≥ 22** for headless Core, npm CLI and development
 - `ffmpeg` / `ffprobe` for Tela media features (local image/video input probing, muxing and upscaling). The **offline full bundle ships `ffmpeg.exe` and `ffprobe.exe` beside `tela.exe`** (with GPL-3.0 license notices), so it works out of the box. For source checkouts or external engines, place them next to `tela.exe`, put them on `PATH`, or set `TELA_FFMPEG` / `TELA_FFPROBE` (Core also passes bundled tools to its CLI task subprocesses automatically).
 
@@ -61,6 +61,18 @@ For the desktop UI build:
 End users of a packaged desktop app do not need Node.js: the standalone `tela-core.exe` sidecar is built in advance.
 
 If PowerShell blocks the `npm.ps1` shim, use `npm.cmd` for the commands below.
+
+## Download — Windows desktop (recommended)
+
+**Just want it working out of the box? Download the Full Offline Bundle from GitHub Releases** — it embeds the official **Tela 0.5.26 engine (`cu134`)** and **`ffmpeg` / `ffprobe`**, plus the Flutter desktop GUI and the `tela-core` CLI sidecar. You do not need Node.js, Python, or a manual Tela installation — extract, run `Tela Core.exe`, and download & configure model weights in the built-in model download table.
+
+- **Full offline bundle (recommended, ~604 MiB)**:
+  [`TelaCore-v0.4.0-win64-offline-full.zip`](https://github.com/gjunyoung/tela-core/releases/download/v0.4.0/TelaCore-v0.4.0-win64-offline-full.zip)
+  - SHA-256: `A1E5151F51A6FCC2A2E2039715A9A005CF9057ADFE9C0C530D63B890578866A7`
+  - Contains Core v0.4.0 + Tela engine 0.5.26 (`cu134`) + FFmpeg. Model weights are not included (GPU/VRAM tier links for China `hf-mirror` and global Hugging Face are built into the app).
+- **Standard slim desktop ZIP (~65 MB, no Tela engine inside)**:
+  [`TelaCore-win64.zip`](https://github.com/gjunyoung/tela-core/releases/download/v0.4.0/TelaCore-win64.zip) — only choose this if you already have an official Tela executable installed.
+- **Release page**: https://github.com/gjunyoung/tela-core/releases/latest
 
 ## Install from npm (Core CLI & service)
 
@@ -77,11 +89,13 @@ tela-core doctor
 tela-core serve
 ```
 
-The npm package ships only `src/` (the Core HTTP control plane and the `tela-core` CLI). It does **not** bundle the Tela engine or the Flutter desktop GUI — obtain Tela under its BUSL-1.1 license, and use a packaged desktop release or the offline full bundle below for the GUI. `tela-core` semantic subcommands (`image gen|edit`, `video text|frame|ref|remake|remix|upscale`, `refmod build|list`, `guide`) automatically read the same config, default profile bindings, and `input`/`output` folders as the desktop app.
+The npm package ships only `src/` (the Core HTTP control plane and the `tela-core` CLI — npm registry size limits and Tela's separate BUSL-1.1 license mean binary engines are not shipped through npm). It does **not** bundle the Tela engine or the Flutter desktop GUI. To get the full prebuilt package with the Tela engine and GUI included, download the **Full Offline Bundle from [GitHub Releases](https://github.com/gjunyoung/tela-core/releases/latest)** above (you can also point the npm CLI at `engine\tela\bin\tela.exe` inside the extracted full bundle via `tela-core init --tela-exe ...` so both share one engine). `tela-core` semantic subcommands (`image gen|edit`, `video text|frame|ref|remake|remix|upscale`, `refmod build|list`, `guide`) automatically read the same config, default profile bindings, and `input`/`output` folders as the desktop app.
 
 ## Quick Start — desktop
 
-Build requirements and commands are in [docs/DESKTOP.md](docs/DESKTOP.md). In short:
+**Recommended (no build required)**: download and extract [`TelaCore-v0.4.0-win64-offline-full.zip`](https://github.com/gjunyoung/tela-core/releases/download/v0.4.0/TelaCore-v0.4.0-win64-offline-full.zip) from [GitHub Releases](https://github.com/gjunyoung/tela-core/releases/latest) to any writable folder, then double-click `Tela Core.exe`. The setup wizard defaults to **「使用内置 Tela 引擎」** — you only need to download model files (Dashboard → 「模型下载」) and pick a default profile per task.
+
+To build from source instead, build requirements and commands are in [docs/DESKTOP.md](docs/DESKTOP.md). In short:
 
 ```powershell
 cd path\to\tela-core
@@ -93,7 +107,7 @@ flutter pub get
 flutter build windows --release
 ```
 
-The packaging wrapper `ui\tool\package_windows.cmd` adds the sidecar, copies docs/licenses and creates `dist\TelaCore-win64.zip` with `Tela Core.exe` at its root (no Tela engine inside). For an **offline full portable package with the Tela engine embedded** (extract anywhere writable and double-click `Tela Core.exe`), run:
+The packaging wrapper `ui\tool\package_windows.cmd` adds the sidecar, copies docs/licenses and creates `dist\TelaCore-win64.zip` with `Tela Core.exe` at its root (no Tela engine inside). To build an **offline full portable package with the Tela engine embedded** yourself (same contents as `TelaCore-v0.4.0-win64-offline-full.zip` on Releases), run:
 
 ```powershell
 npm run build:offline

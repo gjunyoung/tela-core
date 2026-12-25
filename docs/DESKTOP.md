@@ -1,6 +1,6 @@
 # Tela Core desktop
 
-The desktop app is a Flutter management shell for Tela Core. Tela Core is an unofficial community project, not affiliated with or endorsed by Sfumato AI. Tela is licensed separately under BUSL-1.1: the standard release (`ui\tool\package_windows.cmd`, `dist\TelaCore-win64.zip`) does not bundle Tela, while the offline full bundle (`npm run build:offline`, `dist\TelaCore-offline-<variant>-v<ver>.zip`) embeds the official Tela green binary under `engine\tela\` with its `LICENSE*` and `THIRD_PARTY_NOTICES.txt` preserved. Model weights are never bundled. The desktop app's interaction and component style use **Flutter + prism_ui 0.2.0**; it does not use FlClash branding, logos or assets. Tela Core is licensed under GPL-3.0-only; see `LICENSE`, `ui/LICENSE` and `ui/THIRD_PARTY_NOTICES.md`.
+The desktop app is a Flutter management shell for Tela Core. Tela Core is an unofficial community project, not affiliated with or endorsed by Sfumato AI. Tela is licensed separately under BUSL-1.1: the standard release (`ui\tool\package_windows.cmd`, `dist\TelaCore-win64.zip`) does not bundle Tela, while the offline full bundle (prebuilt on GitHub Releases, or built locally via `npm run build:offline` → `dist\TelaCore-offline-<variant>-v<ver>.zip`) embeds the official Tela green binary under `engine\tela\` with its `LICENSE*` and `THIRD_PARTY_NOTICES.txt` preserved. Model weights are never bundled. The desktop app's interaction and component style use **Flutter + prism_ui 0.2.0**; it does not use FlClash branding, logos or assets. Tela Core is licensed under GPL-3.0-only; see `LICENSE`, `ui/LICENSE` and `ui/THIRD_PARTY_NOTICES.md`.
 
 The app icon and first-run branding use Tela's own T mark to identify the upstream engine; this implies no affiliation or endorsement. The source image is `ui/assets/branding/tela-logo.png`; the Windows multi-size ICO is regenerated from it at `ui/windows/runner/resources/app_icon.ico`.
 
@@ -223,6 +223,10 @@ Or run the packaging wrapper, which builds the sidecar if needed, runs the Flutt
 Use the `.cmd` wrapper if PowerShell's execution policy blocks `.ps1` scripts. The underlying PowerShell script accepts `-SkipFlutterBuild` and `-SkipZip` for assembly-only work.
 
 ### Offline full bundle with bundled Tela engine
+
+A prebuilt full offline bundle is published on [GitHub Releases](https://github.com/gjunyoung/tela-core/releases/latest) (`TelaCore-v0.4.0-win64-offline-full.zip` for v0.4.0, embedding Tela 0.5.26 `cu134` and `ffmpeg`/`ffprobe`) so end users can download the complete package directly without building locally.
+
+To build it locally yourself:
 
 ```powershell
 npm run build:offline
