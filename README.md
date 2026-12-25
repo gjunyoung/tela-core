@@ -345,6 +345,19 @@ The Core sidecar is a standalone `tela-core.exe` built with Node SEA. The deskto
 
 See [docs/DESKTOP.md](docs/DESKTOP.md) for build, packaging, lifecycle and UI details and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the implementation map.
 
+### Publishing to npm (Trusted Publishing / OIDC)
+
+No long-lived npm token is stored in CI or on maintainer machines. Once a **Trusted Publisher** for GitHub Actions is configured in the `tela-core` settings on npmjs.com (repository `gjunyoung/tela-core`, workflow filename `publish.yml`, with `npm publish` allowed), pushing a version tag publishes automatically after tests pass:
+
+```bash
+# 1. Bump version in package.json (and src/v2/version.js / ui/pubspec.yaml), test, commit, push main
+# 2. Tag the matching version and push the tag
+git tag v0.4.1
+git push origin v0.4.1
+```
+
+The workflow checks that the tag version matches `package.json`, runs `npm test`, and runs `npm publish --access public` using GitHub OIDC with automatic npm provenance.
+
 ## License
 
 Tela Core is licensed under **GPL-3.0-only**; see [LICENSE](LICENSE). Third-party components and the Flutter desktop UI's notices are documented in [ui/THIRD_PARTY_NOTICES.md](ui/THIRD_PARTY_NOTICES.md) and their own license files. Tela is a separate project with its own license and is not covered by this repository's license.

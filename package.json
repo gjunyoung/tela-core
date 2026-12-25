@@ -24,8 +24,7 @@
     "src/"
   ],
   "publishConfig": {
-    "access": "public",
-    "provenance": false
+    "access": "public"
   },
   "scripts": {
     "start": "node src/v2/cli.js serve",
