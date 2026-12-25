@@ -36,7 +36,7 @@ Official schema details such as structured refs, `input_reference`, storyboard `
 
 - Named profiles stored in `core.dataDir/profiles.json`.
 - No auto-created model profile: new installs start with an empty list; Tela serve can still start idle from Core's startup configuration (including `--start-free`) before any profile is assigned.
-- Fine-grained Core uses: `image.generate`, `image.edit`, `video.text`, `video.keyframe`, `video.reference`, `video.remake`, `video.remix`, `render`.
+- Fine-grained Core uses: `image.generate`, `image.edit`, `video.text`, `video.keyframe`, `video.reference`, `video.remake`, `video.remix`, `video.upscale`, `render` (the legacy `render` use remains in storage/migration for compatibility, but bare `render` tasks are no longer accepted without an explicit profile/runtime).
 - Core profile `uses` tags; each use has a current profile selected from profiles that declare it.
 - Current profiles are saved as a use → profile map; profiles can serve several uses.
 - `X-Tela-Core-Profile` selects a saved profile for an official request.
@@ -66,11 +66,16 @@ The `args` array is an exact string-array pass-through to the official command. 
 
 Official `render` accepts model-stack flags (`--checkpoint`, `--text-encoder`, `--image-vae`, `--quant`, and others). Core therefore supports profile defaults and per-task overrides for `render`:
 
-- omitted profile/runtime → default `render` profile if configured;
-- `profileId` → named profile;
-- `runtime` → one-off `startupArgs`;
-- `profileId: null`/`runtime: null` → bypass default;
+- omitted `profileId` **and** omitted/null `runtime` (including `profileId: null` bypass) → rejected with `400 render_profile_required` (no silent fallback to `defaults.render` or bare defaults);
+- non-empty `profileId` → named profile (also passed by `tela-core task --profile <id>`);
+- non-null `runtime` → one-off `startupArgs`;
+- supplying both non-null `profileId` and `runtime` → `400 invalid_task`;
 - client `args` flags override same-named profile flags; remaining profile flags are prepended.
+
+#### `video.upscale` task channel and agent CLI
+
+- `POST /v1/tasks` with `use: "video.upscale"` resolves `defaults["video.upscale"]` (or an explicit `profileId` declaring `video.upscale`) automatically, merges its `startupArgs` and `loras`, and checks only the `videoUpscale` feature switch (not `render`). Clients never name a raw render profile for upscaling.
+- For AI agents, Core ships semantic CLI subcommands in `tela-core` (`guide`, `status --pretty`, `image gen|edit`, `video text|frame|ref|remake|remix|shots|upscale`, `video wait|status|preview|list`, `task wait`, `refmod build|list`) alongside the underlying HTTP API. They embed local files as `data:` URIs (or use local paths with `--local-paths`), resolve `--profile` names to ids with a `uses` precheck, translate Core errors into actionable hints, and default to saving outputs non-overwritten under `<CoreRoot>/input` and `<CoreRoot>/output`. See `docs/agent-guide.zh.md` / `docs/agent-guide.en.md` (the source for both `tela-core guide` and the desktop AI guide).
 
 Official `refmod` does not accept serve model-stack flags, so `refmod` is not a profile capability and accepts only raw args. The same raw-args rule applies to `pull`, `quantize` and `doctor`.
 

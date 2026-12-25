@@ -1,6 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
+import 'core_launch.dart';
+
 class CoreConnection {
   CoreConnection({
     required this.baseUrl,
@@ -16,18 +20,30 @@ class CoreConnection {
   final String source;
   final bool hasToken;
 
-  /// Loads the current Core endpoint from environment overrides or the local
-  /// Core config. The desktop app will later launch Core itself and pass the
-  /// same config path here.
-  factory CoreConnection.load({String? configPath}) {
+  static String defaultConfigPath() {
     final environment = Platform.environment;
     final home = environment['USERPROFILE'] ?? environment['HOME'] ?? '';
+    final portableCandidate = p.join(portableRootDirectory(), 'config.json');
+    if (File(portableCandidate).existsSync()) return portableCandidate;
+    final legacy = home.isEmpty
+        ? '.tela/core/config.json'
+        : p.join(home, '.tela', 'core', 'config.json');
+    if (File(legacy).existsSync()) return legacy;
+    return portableCandidate;
+  }
+
+  /// Loads the current Core endpoint from environment overrides or the local
+  /// Core config. Lookup order: explicit argument -> TELACORE_CONFIG ->
+  /// portable `<root>/config.json` -> legacy `~/.tela/core/config.json` ->
+  /// portable `<root>/config.json` (created by the first-run wizard).
+  factory CoreConnection.load({String? configPath}) {
+    final environment = Platform.environment;
+    final envConfig = environment['TELACORE_CONFIG'];
     final resolvedPath =
         configPath ??
-        environment['TELACORE_CONFIG'] ??
-        (home.isEmpty
-            ? '.tela/core/config.json'
-            : '$home/.tela/core/config.json');
+        (envConfig != null && envConfig.trim().isNotEmpty
+            ? p.absolute(envConfig.trim())
+            : defaultConfigPath());
     String? fileUrl;
     String? fileToken;
     if (File(resolvedPath).existsSync()) {

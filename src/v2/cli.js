@@ -15,8 +15,10 @@ import {
   initV2Config,
   loadV2Config,
 } from './config.js'
+import { runAgentCommand } from './agent_cli.js'
 import { TelaCoreV2 } from './core.js'
 import { isPortOpen } from './engine.js'
+import { resolveMediaTool } from './media-tools.js'
 import { CORE_VERSION } from './version.js'
 
 const HELP = `tela-core ${CORE_VERSION} — official-capability control plane for sfumato-ai/tela
@@ -41,8 +43,13 @@ Core / official HTTP (requires a running Core server):
   api <METHOD> <PATH> [--data <json> | --data-file <json-path>]
       [--form <name=value> ...] [--file <name=path> ...] [--use <use>] [--output <path>]
 
+Agent semantic commands (see "guide"):
+  guide [--lang zh|en]
+  status --pretty | image gen|edit ... | video text|frame|ref|remake|remix|shots|upscale ...
+  video wait|status|preview <job-id> | video list | refmod build|list | task wait <task-id>
+
 Official CLI-only tasks:
-  task [--config <path>] [--no-wait] [--timeout-ms <n>] <command> [-- <official args...>]
+  task [--config <path>] [--profile <id>] [--no-wait] [--timeout-ms <n>] <command> [-- <official args...>]
       <command>: render | refmod | pull | quantize | doctor
   tasks [--config <path>]
   task-status <id> [--config <path>]
@@ -199,8 +206,8 @@ async function cmdInit(args) {
   if (mode !== 'managed' && mode !== 'external') {
     throw new CoreError('invalid_option', '--mode must be "managed" or "external"')
   }
-  if (!values['tela-exe']) {
-    throw new CoreError('invalid_option', 'init requires --tela-exe <path>')
+  if (mode === 'managed' && !values['tela-exe']) {
+    throw new CoreError('invalid_option', 'managed init requires --tela-exe <path>')
   }
   if (mode === 'external' && !values['base-url']) {
     throw new CoreError('invalid_option', 'external mode requires --base-url <url>')
@@ -346,6 +353,11 @@ async function cmdDoctor(args) {
     }
   }
 
+  const ffmpegPath = resolveMediaTool('ffmpeg', exe)
+  const ffprobePath = resolveMediaTool('ffprobe', exe)
+  check('ffmpeg', Boolean(ffmpegPath), ffmpegPath || 'not found; needed for image edit and video muxing (bundled next to tela.exe in offline full package)', false)
+  check('ffprobe', Boolean(ffprobePath), ffprobePath || 'not found; needed to probe local image/video inputs (bundled next to tela.exe in offline full package)', false)
+
   const errors = checks.filter((item) => !item.ok && item.fatal)
   const warnings = checks.filter((item) => !item.ok && !item.fatal)
   const report = {
@@ -442,10 +454,68 @@ async function waitForTask(client, id, { timeoutMs = 0 } = {}) {
     if (!task) throw new Error(`task ${id} disappeared`)
     if (['succeeded', 'failed', 'canceled'].includes(task.status)) return task
     if (timeoutMs > 0 && Date.now() - started > timeoutMs) {
-      throw new Error(`task ${id} did not finish within ${timeoutMs} ms`)
+      const err = new Error(`Task ${id} did not finish within ${timeoutMs} ms (still running in background)`)
+      err.code = 'task_timeout'
+      err.exitCode = 3
+      err.taskId = id
+      throw err
     }
     await sleep(500)
   }
+}
+
+function withTaskHint(err, code, message, hint, exitCode = 2) {
+  const failure = err instanceof Error ? err : new Error(message)
+  failure.code = code
+  failure.message = message
+  failure.hint = hint
+  failure.exitCode = exitCode
+  return failure
+}
+
+function mapTaskSubmitError(error) {
+  const status = Number(error && error.status) || 0
+  const apiErr = error && error.payload && error.payload.error
+  const code = (apiErr && apiErr.code) || (error && error.code !== 'fetch failed' && error.code) || 'task_submit_failed'
+  const detail = (apiErr && apiErr.message) || String((error && error.message) || error)
+  if (code === 'render_profile_required') {
+    return withTaskHint(
+      error, code,
+      '裸 task render 已停用，必须指定一个模型配置后才能渲染。',
+      '在 render 前加 --profile <模型配置ID>（参数放在 -- 后面），例如：task --profile <id> render -- --prompt "一只猫" --size 1024x1024；或直接使用语义命令 image gen / video text。',
+      2,
+    )
+  }
+  if (code === 'profile_not_configured' || code === 'profile_not_found' || code === 'profile_use_mismatch') {
+    return withTaskHint(
+      error, code,
+      `模型配置不可用：${detail}`,
+      '确认 --profile 指向存在的模型配置，且该配置在界面「模型配置」中勾选了对应用途；也可先在界面绑定该用途的默认模型。',
+      2,
+    )
+  }
+  if (code === 'invalid_task' || code === 'invalid_runtime' || status === 400 || status === 409 || status === 422) {
+    return withTaskHint(
+      error, code === 'task_submit_failed' ? 'invalid_task' : code,
+      `任务参数被拒绝：${detail}`,
+      '检查 --profile 与 -- 后透传的官方参数写法（-- 前的选项只属于 tela-core）；可运行内置引擎 tela.exe <子命令> --help 对照官方参数。',
+      2,
+    )
+  }
+  if (!status && /Cannot reach Tela Core/i.test(detail)) {
+    return withTaskHint(
+      error, 'core_unreachable',
+      `连不上 Tela Core 服务：${detail}`,
+      '先确认 Tela Core 桌面端已打开（或已运行 tela-core serve），并用 --config 指定正确的 config.json。',
+      2,
+    )
+  }
+  return withTaskHint(
+    error, code,
+    `任务提交失败：${detail}`,
+    '可查看 Tela Core 界面「日志」页排查服务端报错。',
+    status >= 500 || status === 0 ? 1 : 2,
+  )
 }
 
 async function cmdTask(args) {
@@ -455,6 +525,7 @@ async function cmdTask(args) {
   const { values, positionals } = parseCommand(coreArgs, {
     config: { type: 'string' },
     json: { type: 'boolean' },
+    profile: { type: 'string' },
     'no-wait': { type: 'boolean' },
     'timeout-ms': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
@@ -464,21 +535,52 @@ async function cmdTask(args) {
     return
   }
   if (!positionals.length) {
-    throw new CoreError('invalid_option', 'task needs an official command: render|refmod|pull|quantize|doctor')
+    throw withTaskHint(
+      new CoreError('invalid_command', ''),
+      'invalid_command',
+      'task 后需要跟一个官方子命令（render、refmod、pull、quantize、doctor）或 wait <任务id>。',
+      '例如：tela-core task --profile <id> render -- --prompt "一只猫" --size 1024x1024',
+      2,
+    )
   }
   if (positionals.length > 1) {
-    throw new CoreError('invalid_option', 'Put official Tela CLI flags after --')
+    throw withTaskHint(
+      new CoreError('invalid_command', ''),
+      'invalid_command',
+      `task 只接受 1 个官方子命令，多出了：${positionals.slice(1).join(' ')}。`,
+      '官方引擎自身的参数请全部放在 -- 后面透传，例如：task render -- --steps 8 --size 1024x1024。',
+      2,
+    )
   }
   const command = positionals[0]
   const { config } = await loadConfigFromValues(values)
   const client = makeClient(config)
-  const created = await client.request('/v1/tasks', { method: 'POST', body: { command, args: telaArgs } })
+  let created
+  try {
+    created = await client.request('/v1/tasks', {
+      method: 'POST',
+      body: {
+        command,
+        args: telaArgs,
+        ...(values.profile ? { profileId: values.profile } : {}),
+      },
+    })
+  } catch (error) {
+    throw mapTaskSubmitError(error)
+  }
   if (values['no-wait'] || !created || !created.task) {
     printJson(created)
     return
   }
   const timeoutMs = intOption(values['timeout-ms'], 'timeout-ms', 0)
-  printJson(await waitForTask(client, created.task.id, { timeoutMs }))
+  const task = await waitForTask(client, created.task.id, { timeoutMs })
+  printJson(task)
+  if (task.status === 'failed' || task.status === 'canceled') {
+    const tail = String(task.stderr || task.error || '').trim().split(/\r?\n/).filter(Boolean).pop() || '无 stderr 输出'
+    const errText = task.status === 'canceled' ? '任务已被取消。' : `官方引擎子进程执行失败（退出码 ${task.exitCode}）：${tail}`
+    process.stderr.write(`错误 [task_${task.status}] ${errText}\n下一步：完整 stdout/stderr 见上方 JSON 输出或界面「任务」页详情；若是选项不支持或模型不匹配，请检查所用模型配置的启动参数后重试。\n`)
+    process.exitCode = 1
+  }
 }
 
 async function cmdTasks(args) {
@@ -653,6 +755,13 @@ async function main() {
     return
   }
   const [command, ...args] = raw
+  if (['guide', 'image', 'video', 'refmod', 'task', 'status'].includes(command)) {
+    const handled = await runAgentCommand(command, args)
+    if (handled !== null) {
+      if (handled !== 0) process.exitCode = handled
+      return
+    }
+  }
   switch (command) {
     case 'init': await cmdInit(args); break
     case 'serve': await cmdServe(args); break
@@ -673,6 +782,25 @@ async function main() {
 }
 
 main().catch((error) => {
+  if (process.argv[2] === 'task') {
+    const code = (error && error.code) || 'task_error'
+    let hint = (error && error.hint) || ''
+    let message = (error && error.message) || String(error)
+    if (code === 'task_timeout') {
+      const id = (error && error.taskId) || ''
+      message = `等待任务超时，后台任务仍在运行：${id}`
+      hint = `稍后执行 task-status ${id} 查看进度或取消任务，不要重复提交。`
+    }
+    if (!hint) hint = '请检查 task 命令参数后重试（运行 tela-core task --help 查看用法）。'
+    const exitCode = typeof error?.exitCode === 'number' ? error.exitCode : 2
+    if (process.argv.includes('--json')) {
+      console.log(JSON.stringify({ ok: false, code, message, hint, exitCode }, null, 2))
+    } else {
+      console.error(`错误 [${code}] ${message}\n下一步：${hint}`)
+    }
+    process.exitCode = exitCode
+    return
+  }
   console.error(`error: ${error && error.message ? error.message : String(error)}`)
   process.exitCode = 1
 })

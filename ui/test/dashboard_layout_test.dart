@@ -279,10 +279,11 @@ void main() {
       }
       expect(find.text('硬件状态'), findsOneWidget);
       expect(find.text('50°C'), findsOneWidget);
-      expect(find.text('25.0 W'), findsOneWidget);
+      expect(find.text('25.0 W'), findsNothing);
+      expect(find.text('功耗'), findsNothing);
       expect(find.textContaining('8.0G / 32.0G'), findsOneWidget);
       expect(find.text('H3 图像模型'), findsWidgets);
-      expect(find.text('由本应用启动'), findsOneWidget);
+      expect(find.text('本应用托管'), findsOneWidget);
       expect(find.text('模型已加载'), findsOneWidget);
       expect(find.text('Tela 版本'), findsOneWidget);
       expect(find.text('0.5.26'), findsOneWidget);
@@ -364,20 +365,35 @@ void main() {
       expect(topCenterGap, closeTo(middleCenterGap, 0.01));
       expect(topCenterGap, closeTo(bottomCenterGap, 0.01));
 
-      final featureSwitch = tester.getRect(
-        find.byKey(const Key('feature-switch-image.generate')),
-      );
-      expect(
-        featureSwitch.center.dx,
-        closeTo(defaultsCard.right - 16 - 12 - 26, 2),
-      );
+      for (final barKey in const [
+        'engine-resource-bar',
+        'engine-release-bar',
+      ]) {
+        expect(find.byKey(Key(barKey)), findsOneWidget);
+      }
+      Rect switchOf(String use) =>
+          tester.getRect(find.byKey(Key('feature-switch-$use')));
+      final firstSwitch = switchOf('image.generate');
+      final secondSwitch = switchOf('image.edit');
+      final thirdSwitch = switchOf('video.text');
+      final fifthSwitch = switchOf('video.keyframe');
+      expect(firstSwitch.center.dx, lessThan(secondSwitch.center.dx));
+      expect(firstSwitch.center.dy, closeTo(secondSwitch.center.dy, 0.5));
+      expect(firstSwitch.center.dx, closeTo(thirdSwitch.center.dx, 0.5));
+      expect(secondSwitch.center.dx, closeTo(fifthSwitch.center.dx, 0.5));
+      expect(thirdSwitch.center.dy, greaterThan(firstSwitch.center.dy));
+      expect(firstSwitch.right, lessThanOrEqualTo(defaultsCard.right));
+      expect(thirdSwitch.bottom, lessThanOrEqualTo(defaultsCard.bottom));
       final firstFeatureLabel = tester.getRect(
         find.descendant(
           of: find.byKey(const Key('overview-defaults-card')),
           matching: find.text('生成图片'),
         ),
       );
-      expect(firstFeatureLabel.left, closeTo(defaultsTitle.left, 1));
+      expect(
+        firstFeatureLabel.left,
+        greaterThanOrEqualTo(defaultsCard.left + 16),
+      );
 
       tester.view.physicalSize = const Size(1166, 806);
       await tester.pump();

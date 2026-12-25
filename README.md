@@ -1,8 +1,8 @@
 # Tela Core
 
-**Tela Core 0.3.0** is an unofficial community control plane and desktop management app for [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela). It wraps Tela's public CLI and HTTP APIs; it is not a Tela fork and does not ship the Tela engine.
+**Tela Core 0.4.0** is an unofficial community control plane, agent CLI and desktop management app for [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela). It wraps Tela's public CLI and HTTP APIs; it is not a Tela fork.
 
-> **Unofficial project.** Tela is a project of ScrapeGraphAI Inc. (Sfumato AI). Tela Core is not affiliated with, sponsored by, or endorsed by Sfumato AI or the Tela project. The Tela name and T mark are used only to identify the upstream engine and do not imply endorsement. Tela is licensed separately under BUSL-1.1; Tela Core does not redistribute Tela or its model weights.
+> **Unofficial project.** Tela is a project of ScrapeGraphAI Inc. (Sfumato AI). Tela Core is not affiliated with, sponsored by, or endorsed by Sfumato AI or the Tela project. The Tela name and T mark are used only to identify the upstream engine and do not imply endorsement. Tela is licensed separately under BUSL-1.1; Tela Core never bundles or redistributes model weights. Source checkouts and the standard desktop ZIP do not include the Tela engine; the optional `npm run build:offline` script builds a local full portable ZIP that downloads the official Tela release during build and keeps its BUSL-1.1 license files intact.
 
 Core exposes two official capability layers:
 
@@ -11,19 +11,29 @@ Core exposes two official capability layers:
 
 Core does not import Tela Workbench pages, versions, model combinations or settings. `dsh-tela-workbench` remains untouched and can adapt as a client later.
 
+## Screenshots
+
+The desktop UI follows the operating system language (Simplified Chinese and English). Shown below with the bundled Tela 0.5.26 engine running in `--start-free` mode:
+
+| Dashboard — engine status, VRAM/GPU limits, per-use default models | Profiles — grouped by use with one-click default binding and LoRA |
+|---|---|
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Profiles](docs/screenshots/profiles.png) |
+| **Model downloads** — clean source tables with China (`hf-mirror`) / global (`Hugging Face`) links | **Settings** — input / output directories for agent materials and results |
+| ![Model downloads](docs/screenshots/model-downloads.png) | ![Settings](docs/screenshots/settings.png) |
+
 ## Relationship to Tela
 
 Tela Core is a control and management layer, not a Tela fork. It starts or attaches to an official Tela executable and uses Tela's public CLI and HTTP server. Tela handles model loading and inference; Tela Core adds the local HTTP control plane, profile registry, runtime switching, resource limits, task queue, logging and the desktop UI.
 
-Tela is released by Sfumato AI under the Business Source License 1.1 (BUSL-1.1), not under this project's license. Tela Core does not bundle Tela. Review the [Tela license](https://github.com/sfumato-ai/tela/blob/main/LICENSE) and [commercial licensing terms](https://github.com/sfumato-ai/tela#license) before using Tela; the free production-use grant has financial thresholds and conditions. This is not legal advice.
+Tela is released by Sfumato AI under the Business Source License 1.1 (BUSL-1.1), not under this project's license. Tela Core does not license Tela for you; the offline full bundle script fetches official Tela release binaries during local build and keeps their BUSL-1.1 license files alongside. Review the [Tela license](https://github.com/sfumato-ai/tela/blob/main/LICENSE) and [commercial licensing terms](https://github.com/sfumato-ai/tela#license) before using Tela; the free production-use grant has financial thresholds and conditions. This is not legal advice.
 
 Generation-focused community UIs listed by the Tela project include [Tela Workspace](https://github.com/mangfufu/tela-workspace) and [Tela WebUI](https://github.com/MarsSovereign/Tela-WebUI). Tela Core focuses on engine and model-profile administration instead: per-use default profiles, fine-tuned checkpoint and LoRA stacks, engine lifecycle, resource budgets, task history, logs and an HTTP control surface for other clients.
 
 ## Product shape
 
 - **Core service** — local HTTP control plane with one managed/external Tela serve engine, official A proxy, B task queue, runtime profiles, config management and shutdown.
-- **Desktop UI** — a Flutter + `prism_ui` management app, styled as a local control center, with profiles, engine control, config editing, tasks, logs, a first-run setup wizard with native Windows file/folder pickers, and a copyable AI guide on the dashboard that explains the local API and safe usage.
-- **Works with other clients** — the HTTP API remains the primary integration surface for agents, scripts and other clients.
+- **Desktop UI** — a Flutter + `prism_ui` management app, styled as a local control center, with profiles, engine control, config editing, tasks, logs, a first-run setup wizard with native Windows file/folder pickers, and a copyable AI guide on the dashboard that teaches `tela-core` semantic subcommands for the current instance.
+- **Works with other clients and AI agents** — AI agents get semantic `tela-core` CLI subcommands (`image gen|edit`, `video text|frame|ref|remake|remix|shots|upscale`, `refmod build|list`, `status --pretty`, `guide`) that resolve UI-bound default profiles and handle auth, uploads and polling automatically; the HTTP API remains available for scripts and custom integrations.
 
 The desktop app owns Core when it launches it: opening the app starts Core and Tela, and closing the app shuts them down. An independently running Core is treated as external and is not stopped by the app.
 
@@ -38,9 +48,9 @@ See [docs/DESKTOP.md](docs/DESKTOP.md) for the desktop architecture, first-run f
 For the Tela engine and Core service:
 
 - Tela **≥ 0.5.26**
-- Tela must be installed and used under its own license; it is not bundled with Tela Core.
-- Node.js **≥ 22** for headless Core and development
-- `ffmpeg` / `ffprobe` for Tela media features
+- Tela must be installed and used under its own license (BUSL-1.1). The standard build does not bundle Tela; the offline full bundle (`npm run build:offline`) embeds the official Tela green binary under `engine/tela/` with its license files preserved. Model weights are never bundled — the **「模型下载」** button immediately left of **「AI 说明书」** on the Dashboard opens clean source-format tables listing all model download links (China hf-mirror / global Hugging Face), VRAM tiers and `model\...` target subfolders.
+- Node.js **≥ 22** for headless Core, npm CLI and development
+- `ffmpeg` / `ffprobe` for Tela media features (local image/video input probing, muxing and upscaling). The **offline full bundle ships `ffmpeg.exe` and `ffprobe.exe` beside `tela.exe`** (with GPL-3.0 license notices), so it works out of the box. For source checkouts or external engines, place them next to `tela.exe`, put them on `PATH`, or set `TELA_FFMPEG` / `TELA_FFPROBE` (Core also passes bundled tools to its CLI task subprocesses automatically).
 
 For the desktop UI build:
 
@@ -51,6 +61,23 @@ For the desktop UI build:
 End users of a packaged desktop app do not need Node.js: the standalone `tela-core.exe` sidecar is built in advance.
 
 If PowerShell blocks the `npm.ps1` shim, use `npm.cmd` for the commands below.
+
+## Install from npm (Core CLI & service)
+
+For a lightweight global `tela-core` CLI and headless Core service (Node.js **≥ 22**, no `npm install` build step, zero runtime dependencies):
+
+```powershell
+npm install -g tela-core
+
+# Point Core at a Tela engine executable you already have and a model folder
+tela-core init --tela-exe D:\tools\tela\bin\tela.exe --models-dir D:\models --cache-dir D:\tela-cache
+tela-core doctor
+
+# Start the Core service, then run semantic commands from any working directory
+tela-core serve
+```
+
+The npm package ships only `src/` (the Core HTTP control plane and the `tela-core` CLI). It does **not** bundle the Tela engine or the Flutter desktop GUI — obtain Tela under its BUSL-1.1 license, and use a packaged desktop release or the offline full bundle below for the GUI. `tela-core` semantic subcommands (`image gen|edit`, `video text|frame|ref|remake|remix|upscale`, `refmod build|list`, `guide`) automatically read the same config, default profile bindings, and `input`/`output` folders as the desktop app.
 
 ## Quick Start — desktop
 
@@ -66,9 +93,15 @@ flutter pub get
 flutter build windows --release
 ```
 
-The packaging wrapper `ui\tool\package_windows.cmd` adds the sidecar, copies docs/licenses and creates `dist\TelaCore-win64.zip` with `Tela Core.exe` at its root. For a manual build, copy `dist\tela-core.exe` to `ui\build\windows\x64\runner\Release\core\tela-core.exe` and rename the Flutter output `TelaCore.exe` to `Tela Core.exe`.
+The packaging wrapper `ui\tool\package_windows.cmd` adds the sidecar, copies docs/licenses and creates `dist\TelaCore-win64.zip` with `Tela Core.exe` at its root (no Tela engine inside). For an **offline full portable package with the Tela engine embedded** (extract anywhere writable and double-click `Tela Core.exe`), run:
 
-On first launch with no config, the app opens the setup wizard. It requires a Tela executable and can discover/create the Core config via Core's own `init` command. The app then starts Core and opens the main window.
+```powershell
+npm run build:offline
+```
+
+It downloads the official pinned Tela release (`cu134`/`cu128` auto-selected via `nvidia-smi`, SHA-256 verified against `SHA256SUMS.txt`), embeds it under `engine\tela\` with BUSL-1.1 license files intact, bundles `ffmpeg.exe` / `ffprobe.exe` beside `tela.exe` (cached in `build\ffmpeg\`; seed with `--ffmpeg-dir <dir>` or `TELA_FFMPEG_DIR` on a fresh machine, GPL-3.0 notices included), builds sidecar + Flutter Release, and writes `dist\TelaCore-offline-<variant>-v<version>.zip`. See [docs/DESKTOP.md](docs/DESKTOP.md) for flags and layout.
+
+On first launch with no config, the app opens the setup wizard. It auto-detects installed Tela and model directories, defaults to **「使用内置 Tela 引擎」** when bundled, and writes config via Core's own `init` command. The app then starts Core and opens the main window.
 
 ## Quick Start — headless
 
@@ -179,10 +212,17 @@ The Core token is replaced with the engine API key before forwarding.
 
 ## Official B tasks
 
-CLI-only official capabilities are submitted as Core tasks:
+CLI-only official capabilities are submitted as Core tasks (for daily generation, prefer the semantic commands `image gen|edit`, `video ...` and `refmod build|list`, which handle profile bindings and saving outputs automatically):
 
 ```powershell
-node src/v2/cli.js task render -- --checkpoint model.safetensors --prompt "a quiet canal" -o out.png
+# Semantic commands (recommended for users and AI agents)
+node src/v2/cli.js image gen --prompt "a quiet canal" --size 1024x1024
+node src/v2/cli.js video text --prompt "waves at dusk" --seconds 3
+node src/v2/cli.js refmod build --ref face.png --concept character -o hero
+node src/v2/cli.js guide   # print the full copyable AI-agent guide with live input/output paths
+
+# Raw official CLI passthrough (bare `task render` without --profile is rejected with render_profile_required)
+node src/v2/cli.js task render --profile <profile-id> -- --prompt "a quiet canal" -o out.png
 node src/v2/cli.js task pull -- ref2va --yes
 node src/v2/cli.js task quantize -- --in checkpoint.safetensors -o quantized.safetensors
 node src/v2/cli.js task refmod -- --ref face.png --concept character -o hero
@@ -239,10 +279,18 @@ See [docs/API.md](docs/API.md) for request and response contracts.
 
 `init` writes a schemaVersion 2 config. The desktop setup wizard creates the same format through Core's `init` command.
 
-Default paths:
+Config lookup order: `--config` / `TELACORE_CONFIG` → portable `<root>/config.json` (if present) → legacy `%USERPROFILE%\.tela\core\config.json` (if present — existing users are never switched or migrated silently) → portable `<root>/config.json` on first-run creation.
 
-- Config: `%USERPROFILE%\.tela\core\config.json` (or `TELACORE_CONFIG`)
-- Data: `core.dataDir`, default `%USERPROFILE%\.tela\core\data`
+Default paths for a **portable** config (`<root>/config.json`; relative paths resolve against the config folder and are persisted as relative paths on disk):
+
+- Config: `<root>/config.json`
+- Data: `<root>/core-data` (`core.dataDir`)
+- Cache / spill / temp / HF cache: `<root>/cache` (`TELA_CACHE`, `TELA_SPILL_DIR`, `TMP`/`TEMP`, `HF_HOME` all point here)
+- Default model folder: `<root>/model` (subfolders `diffusion_models`, `text_encoders`, `vae`, `upscale_models`, `loras`; `tela.modelsDir` can also point to an existing external ComfyUI models folder)
+- Engine work folder: `<root>/cache/work` (`tela.workDir`, temp uploads/intermediate files; also the non-portable default)
+- Input / output: `<root>/input` and `<root>/output` (`core.inputDir` / `core.outputDir`, configurable in Settings for agent material lookup and result saving; `TELA_OUTPUT_DIR` defaults to `<root>/output`)
+
+Legacy configs in `%USERPROFILE%\.tela\core\config.json` keep their legacy defaults (`core.dataDir` = `%USERPROFILE%\.tela\core\data`, etc.). For portable configs, `profiles.json`, `loras.json` and `tasks.json` live under `<root>/core-data`.
 - Profiles: `core.dataDir\profiles.json`
 - Current LoRA stack: `core.dataDir\loras.json`
 - Tasks: `core.dataDir\tasks.json`
@@ -274,8 +322,8 @@ npm run smoke:sidecar
 
 Current automated coverage includes:
 
-- Core: **55 tests** — official A surface, auth, streaming, CORS; engine startup/reuse/version checks with and without profiles; use-tagged profile routing and managed engine switching; request-level runtime and video use headers; legacy profile migration and seed cleanup; model asset scanning; current LoRA storage and per-request LoRA injection; defaults CRUD; B tasks and output limitations; render profile merging; config API and redaction; shutdown; sidecar/CLI lifecycle.
-- Flutter: **33 tests** — Core API client and error parsing, profile use tags and editor behavior, profile startup-argument parsing for LoRA/custom sigma, dashboard layout, config-based connection, app-owned Core process launch/restart/stop, first-run config creation, native path-picker behavior, real-data shell, navigation, task/log rendering, system-locale Chinese/English switching, and the copyable AI guide.
+- Core: **80 tests** (`npm test`) — official A surface, auth, streaming, CORS; engine startup/reuse/version checks with and without profiles; 3-strike health probing (tolerating transient health-check timeouts without restarting a busy engine); nested-folder bare model filename resolution; bundled ffmpeg/ffprobe lookup and fallback; merging defaults (`PUT /v1/core/defaults` merge/null-clear/replace); task error formatting and exit codes; agent semantic CLI (`image`, `video`, `refmod`, `--profile` precheck, `video_job_lost` guidance, `input`/`output` handling, and end-to-end upscale through a real Core); render profile merging; config API and redaction; portable config and first-run paths; shutdown; sidecar/CLI lifecycle.
+- Flutter: **37 tests** — Core API client and error parsing, profile use tags and editor behavior, profile startup-argument parsing for LoRA/custom sigma, dashboard layout, config-based connection, external-engine health reachability, app-owned Core process launch/restart/stop, first-run config creation, native path-picker behavior, real-data shell, navigation, task/log rendering, system-locale Chinese/English switching, model download tables, and the copyable AI guide.
 
 The installed Tela 0.5.26 engine has also been smoke-tested against Core:
 
@@ -286,6 +334,8 @@ The installed Tela 0.5.26 engine has also been smoke-tested against Core:
 - the engine was stopped and temporary files removed.
 
 The Node SEA sidecar has been smoke-tested as a standalone process: it serves Core HTTP and exits with code 0 after `/v1/core/shutdown`.
+
+The offline full bundle (`TelaCore-offline-cu134-v0.5.26.zip`) has been extracted to clean, isolated Windows test folders and exercised end-to-end on an RTX 5060 Ti 16 GB GPU: first-run wizard, directory relocation/rename, legacy config compatibility, port fallback alongside an external Tela, model download dialog, input/output directory settings, LoRA profile CRUD, `image gen` (Ideogram 4.6 and H3-Image NVFP4), `image edit` (bundled `ffprobe` without manual setup), `video text`, `video frame`, `video ref`, `video remix`, Viggle `video remake` (sustained through a transient health-check timeout with 0 engine restarts), RelayVSR `video upscale`, `refmod build/list`, running-task cancellation, and process cleanup (GUI, sidecar Core and Tela engine all exit within 2 seconds of closing the window with no orphan processes).
 
 The native Windows build was verified on Windows 11 25H2 with Flutter 3.50.3 and Visual Studio Build Tools 2022 17.14.47. `flutter build windows --release` and the packaging wrapper produced `ui\build\windows\x64\runner\Release` and `dist\TelaCore-win64.zip`. Launching the desktop app rendered the first-run wizard and management shell, started the bundled Core sidecar, started a real managed Tela 0.5.26 engine through Core, and closing the window stopped both Core and Tela with no leftover processes.
 

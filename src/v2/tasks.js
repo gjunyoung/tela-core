@@ -9,7 +9,8 @@ import {
   writeJsonAtomic,
 } from './config.js'
 import { formatLoraSpec } from './loras.js'
-import { telaCacheEnv } from './tela-cache.js'
+import { resolveModelFileReferences } from './model-assets.js'
+import { telaChildEnv } from './tela-cache.js'
 
 const COMMANDS = new Set(['render', 'refmod', 'pull', 'quantize', 'doctor'])
 const TERMINAL = new Set(['succeeded', 'failed', 'canceled'])
@@ -242,10 +243,10 @@ export class TaskManager {
       }
     }
     if (command === 'render') {
-      startupArgs = [
+      startupArgs = resolveModelFileReferences([
         ...stripResourceFlags(startupArgs),
         ...resourceStartupArgs(this.config.tela),
-      ]
+      ], this.config.tela.modelsDir)
     }
     const task = {
       id: newTaskId(),
@@ -374,7 +375,7 @@ export class TaskManager {
           ? mergeRenderArgs(task.startupArgs, task.args)
           : task.args
         child = this.spawnImpl(exe, [task.command, ...cliArgs], {
-          env: { ...process.env, ...telaCacheEnv(this.config.tela) },
+          env: { ...process.env, ...telaChildEnv(this.config.tela) },
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
         })

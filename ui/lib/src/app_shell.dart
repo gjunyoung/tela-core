@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show AppExitResponse, PathMetric;
+import 'dart:ui' show AppExitResponse, BlurStyle, MaskFilter, PathMetric;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:path/path.dart' as p;
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
@@ -12,12 +14,17 @@ import 'app_theme.dart';
 import 'core_api.dart';
 import 'core_connection.dart';
 import 'core_controller.dart';
+import 'core_launch.dart';
 import 'engine_toggle.dart';
 import 'form_validation.dart';
 import 'gpu_telemetry.dart';
+import 'model_download_guide.dart';
 import 'path_picker.dart';
 import 'profile_startup_args.dart';
+import 'tela_detection.dart';
 import 'tela_glyphs.dart';
+import 'tela_sidebar.dart';
+import 'tela_surface.dart';
 import 'tela_ai_guide.dart';
 import 'tela_typography.dart';
 import 'telemetry_panel.dart';
@@ -309,7 +316,6 @@ class _CoreShellState extends State<CoreShell> {
           _LogsPage(controller: widget.controller),
           _SettingsPage(controller: widget.controller, runtime: widget.runtime),
         ];
-        final colors = context.colorScheme;
         return CallbackShortcuts(
           bindings: {
             const SingleActivator(
@@ -346,20 +352,16 @@ class _CoreShellState extends State<CoreShell> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.chromeSurface,
-                      border: Border(right: Divider.createBorderSide(context)),
-                    ),
-                    child: NavigationSidebar(
-                      destinations: _destinations,
-                      selectedIndex: _selected,
-                      expanded: _expanded,
-                      onSelected: (index) {
-                        _selectPage(index);
-                      },
-                      onToggle: () => setState(() => _expanded = !_expanded),
-                    ),
+                  TelaSidebar(
+                    destinations: _destinations,
+                    selectedIndex: _selected,
+                    expanded: _expanded,
+                    onSelected: _selectPage,
+                    onToggle: () => setState(() => _expanded = !_expanded),
+                    coreConnected:
+                        widget.controller.status != null &&
+                        widget.controller.liveError == null,
+                    engineRunning: _isEngineLiveForDisplay(widget.controller),
                   ),
                   Expanded(
                     child: PageView(
@@ -545,7 +547,7 @@ class _ProfilesPageState extends State<_ProfilesPage> {
                   ? SingleChildScrollView(
                       child: SizedBox(
                         width: double.infinity,
-                        child: Card(
+                        child: TelaCard(
                           inert: true,
                           padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
                           child: _EmptyState(
@@ -728,7 +730,7 @@ class _UseProfilesCard extends StatelessWidget {
       _showAppBanner(context, tr('当前配置已更新'));
     }
 
-    return Card(
+    return TelaCard(
       key: Key('use-profiles-${capability.id}'),
       inert: true,
       padding: EdgeInsets.zero,
@@ -1021,7 +1023,7 @@ class _UseProfilesNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
-    return Card(
+    return TelaCard(
       key: const Key('use-profiles-nav'),
       inert: true,
       padding: const EdgeInsets.all(6),
@@ -3705,6 +3707,7 @@ class _AssetChoiceMenu extends StatelessWidget {
 
 class _LabeledField extends StatelessWidget {
   const _LabeledField({
+    super.key,
     required this.controller,
     required this.label,
     required this.hint,
@@ -3770,6 +3773,9 @@ class _SettingsPageState extends State<_SettingsPage> {
   final _modelsDirController = TextEditingController();
   final _workDirController = TextEditingController();
   final _cacheDirController = TextEditingController();
+  final _inputDirController = TextEditingController();
+  final _outputDirController = TextEditingController();
+  bool _showEngineTempDirs = false;
   final _baseUrlController = TextEditingController();
   final _apiKeyController = TextEditingController();
   final _idleUnloadController = TextEditingController();
@@ -3797,6 +3803,8 @@ class _SettingsPageState extends State<_SettingsPage> {
     _modelsDirController.dispose();
     _workDirController.dispose();
     _cacheDirController.dispose();
+    _inputDirController.dispose();
+    _outputDirController.dispose();
     _baseUrlController.dispose();
     _apiKeyController.dispose();
     _idleUnloadController.dispose();
@@ -3815,6 +3823,10 @@ class _SettingsPageState extends State<_SettingsPage> {
         _nested(data, ['tela', 'workDir'])?.toString() ?? '';
     _cacheDirController.text =
         _nested(data, ['tela', 'cacheDir'])?.toString() ?? '';
+    _inputDirController.text =
+        _nested(data, ['core', 'inputDir'])?.toString() ?? '';
+    _outputDirController.text =
+        _nested(data, ['core', 'outputDir'])?.toString() ?? '';
     _baseUrlController.text =
         _nested(data, ['tela', 'baseUrl'])?.toString() ?? '';
     _apiKeyController.text = '';
@@ -3867,7 +3879,7 @@ class _SettingsPageState extends State<_SettingsPage> {
     if (_mode == 'managed') {
       tela['exe'] = exe;
       tela['modelsDir'] = _modelsDirController.text.trim();
-      tela['workDir'] = _workDirController.text.trim();
+      tela['workDir'] = normalizePathInput(_workDirController.text);
       tela['cacheDir'] = normalizePathInput(_cacheDirController.text);
       tela['startFree'] = _startFree;
       tela['allowLocalPaths'] = _allowLocalPaths;
@@ -3880,11 +3892,18 @@ class _SettingsPageState extends State<_SettingsPage> {
     setState(() {
       _errors = const {};
     });
-    final saved = await controller.saveConfig({'tela': tela});
+    final corePatch = <String, dynamic>{
+      'inputDir': normalizePathInput(_inputDirController.text),
+      'outputDir': normalizePathInput(_outputDirController.text),
+    };
+    final saved = await controller.saveConfig({
+      'tela': tela,
+      'core': corePatch,
+    });
     if (!mounted) return;
     if (saved) {
       setState(_syncFromConfig);
-      _showAppBanner(context, tr('配置已保存'));
+      _showAppBanner(context, tr('配置已保存（下次命令立即生效）'));
     }
   }
 
@@ -3901,6 +3920,222 @@ class _SettingsPageState extends State<_SettingsPage> {
       _syncFromConfig();
     });
     if (mounted) _showAppBanner(context, tr('服务已重启'));
+  }
+
+  Future<void> _applyEnginePatch(
+    Map<String, dynamic> telaPatch, {
+    String? baseUrlToFill,
+    String? modeToSelect,
+    String? exeToFill,
+  }) async {
+    if (controller.actionInProgress || _restarting) return;
+    final patch = Map<String, dynamic>.from(telaPatch);
+    setState(() {
+      if (modeToSelect != null) _mode = modeToSelect;
+      if (exeToFill != null) _exeController.text = exeToFill;
+      if (baseUrlToFill != null) _baseUrlController.text = baseUrlToFill;
+    });
+    final saved = await controller.saveConfig({'tela': patch});
+    if (!mounted || !saved) return;
+    setState(_syncFromConfig);
+    final runtime = widget.runtime;
+    if (runtime != null && runtime.canRestart) {
+      await _restart();
+    }
+    if (mounted) _showAppBanner(context, tr('引擎设置已保存'));
+  }
+
+  String? get _bundledEngineExe {
+    final fromStatus = controller.status?.engine.bundledExe;
+    if (fromStatus != null && File(fromStatus).existsSync()) return fromStatus;
+    final candidate = bundledTelaExePath();
+    return File(candidate).existsSync() ? candidate : null;
+  }
+
+  Widget _buildPortNotice(BuildContext context, bool busy) {
+    final engine = controller.status?.engine;
+    final colors = context.colorScheme;
+    final conflict = engine?.portConflict;
+    final fallback = engine?.portFallback;
+    if (conflict == null && fallback == null) return const SizedBox.shrink();
+
+    if (conflict != null) {
+      final port = conflict['port'] ?? 8765;
+      final host = '${conflict['host'] ?? '127.0.0.1'}';
+      return Surface(
+        key: const Key('engine-port-conflict'),
+        color: colors.surfaceContainerHigh,
+        shape: AppShape.all(14),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr('端口 {port} 已被其他程序占用（可能是正在运行的旧 Tela）', {
+                  'port': port,
+                }),
+                style: AppTextStyle.footnote
+                    .of(context, emphasized: true)
+                    .copyWith(color: colors.onSurface),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(
+                    key: const Key('port-fallback-pick-free'),
+                    onPressed: busy
+                        ? null
+                        : () => _applyEnginePatch({
+                            'mode': 'managed',
+                            'portFallback': 'pick-free',
+                          }),
+                    child: Text(tr('换用空闲端口启动')),
+                  ),
+                  OutlinedButton(
+                    key: const Key('port-connect-existing'),
+                    onPressed: busy
+                        ? null
+                        : () => _applyEnginePatch({
+                            'mode': 'external',
+                            'baseUrl': 'http://$host:$port',
+                            'apiKey': '',
+                          }),
+                    child: Text(tr('直接连接已有 Tela 服务')),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final configuredPort = fallback?['configuredPort'] ?? engine?.configuredPort ?? 8765;
+    final usedPort = fallback?['usedPort'] ?? engine?.port;
+    return Surface(
+      key: const Key('engine-port-fallback-notice'),
+      color: colors.surfaceContainerHigh,
+      shape: AppShape.all(14),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              tr('默认端口 {configured} 被占用，本次已自动改用空闲端口 {used} 启动引擎。', {
+                'configured': configuredPort,
+                'used': usedPort ?? '',
+              }),
+              style: AppTextStyle.footnote.of(context)
+                  .copyWith(color: colors.onSurface),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const Key('port-use-existing-service'),
+              onPressed: busy
+                  ? null
+                  : () => _applyEnginePatch({
+                      'mode': 'external',
+                      'baseUrl': 'http://127.0.0.1:$configuredPort',
+                      'apiKey': '',
+                    }),
+              child: Text(tr('直接连接已有 Tela 服务')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEngineQuickSwitch(BuildContext context, bool busy) {
+    final bundled = _bundledEngineExe;
+    final existing = TelaDetector.detectSync().existingEngines
+        .where((e) => bundled == null || normalizeExeKey(e.exePath) != normalizeExeKey(bundled))
+        .toList(growable: false);
+    if (bundled == null && existing.isEmpty) return const SizedBox.shrink();
+    final colors = context.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Surface(
+        key: const Key('engine-quick-switch'),
+        color: colors.surfaceContainerHigh,
+        shape: AppShape.all(14),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr('快速切换引擎（自动保存并重启服务）'),
+                style: AppTextStyle.footnote
+                    .of(context, emphasized: true)
+                    .copyWith(color: colors.onSurface),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                tr('模型配置与默认绑定保持不变；模型权重目录也可继续共用。'),
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(color: colors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (bundled != null)
+                    OutlinedButton(
+                      key: const Key('quick-use-bundled-engine'),
+                      onPressed: busy
+                          ? null
+                          : () => _applyEnginePatch(
+                              {
+                                'mode': 'managed',
+                                'exe': bundled,
+                                'portFallback': 'pick-free',
+                              },
+                              modeToSelect: 'managed',
+                              exeToFill: bundled,
+                            ),
+                      child: Text(tr('使用内置 Tela')),
+                    ),
+                  if (existing.isNotEmpty)
+                    PopupAnchor(
+                      targetBuilder: (open) => OutlinedButton(
+                        key: const Key('quick-use-existing-engine'),
+                        onPressed: busy ? null : open,
+                        child: Text(tr('使用电脑上已有的 Tela')),
+                      ),
+                      popupBuilder: (context) => PopupMenu(
+                        items: [
+                          for (final item in existing)
+                            PopupMenuItem(
+                              label: item.version.isEmpty
+                                  ? item.exePath
+                                  : '${item.exePath} (v${item.version})',
+                              onPressed: () => _applyEnginePatch(
+                                {
+                                  'mode': 'managed',
+                                  'exe': item.exePath,
+                                  'portFallback': 'pick-free',
+                                },
+                                modeToSelect: 'managed',
+                                exeToFill: item.exePath,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -3929,17 +4164,13 @@ class _SettingsPageState extends State<_SettingsPage> {
             _ErrorBanner(message: message),
           ],
           const SizedBox(height: _sectionGap),
-          Card(
+          TelaCard(
             inert: true,
             padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  tr('Tela 配置'),
-                  style: telaCardTitleStyle(context)
-                      .copyWith(color: colors.onSurface),
-                ),
+                Text(tr('Tela 配置'), style: telaCardTitleStyle(context)),
                 const SizedBox(height: 10),
                 if (config?.restartRequired == true) ...[
                   Surface(
@@ -4025,6 +4256,9 @@ class _SettingsPageState extends State<_SettingsPage> {
                   ],
                 ),
                 const SizedBox(height: 6),
+                _buildPortNotice(context, busy),
+                const SizedBox(height: 6),
+                _buildEngineQuickSwitch(context, busy),
                 if (_mode == 'managed') ...[
                   TelaPathField(
                     controller: _exeController,
@@ -4044,25 +4278,8 @@ class _SettingsPageState extends State<_SettingsPage> {
                     dialogTitle: tr('选择模型目录'),
                     enabled: !busy,
                   ),
-                  TelaPathField(
-                    controller: _workDirController,
-                    label: tr('工作目录（可选）'),
-                    hint: '',
-                    kind: TelaPathPickerKind.directory,
-                    dialogTitle: tr('选择工作目录'),
-                    enabled: !busy,
-                  ),
-                  TelaPathField(
-                    controller: _cacheDirController,
-                    label: tr('缓存目录（可选，留空使用 Tela 安装目录下的 cache）'),
-                    hint: '',
-                    kind: TelaPathPickerKind.directory,
-                    dialogTitle: tr('选择 Tela 缓存目录'),
-                    enabled: !busy,
-                    errorText: _errors['cacheDir'],
-                    onChanged: (_) => _clearError('cacheDir'),
-                  ),
                   _LabeledField(
+                    key: const Key('engine-idle-unload-field'),
                     controller: _idleUnloadController,
                     label: tr('空闲卸载时间（秒，必填，0 表示不自动卸载）'),
                     hint: '',
@@ -4097,6 +4314,82 @@ class _SettingsPageState extends State<_SettingsPage> {
                     errorText: _errors['baseUrl'],
                     onChanged: (_) => _clearError('baseUrl'),
                   ),
+                TelaPathField(
+                  key: const Key('input-dir-field'),
+                  controller: _inputDirController,
+                  label: tr('输入素材目录（agent 只写文件名时默认在这里找，可留空恢复默认）'),
+                  hint: '',
+                  kind: TelaPathPickerKind.directory,
+                  dialogTitle: tr('选择输入素材目录'),
+                  enabled: !busy,
+                ),
+                TelaPathField(
+                  key: const Key('output-dir-field'),
+                  controller: _outputDirController,
+                  label: tr('输出目录（agent 成品默认保存在这里，单次 --out 优先，可留空恢复默认）'),
+                  hint: '',
+                  kind: TelaPathPickerKind.directory,
+                  dialogTitle: tr('选择输出目录'),
+                  enabled: !busy,
+                ),
+                if (_mode == 'managed') ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      tr('说明：工作目录是引擎处理上传素材与中间文件的临时工作区，不是成品目录。默认已放在 Tela Core 文件夹内的 cache/work。'),
+                      style: AppTextStyle.footnote
+                          .of(context)
+                          .copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      key: const Key('engine-temp-dirs-toggle'),
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                              _showEngineTempDirs = !_showEngineTempDirs;
+                            }),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(tr('引擎临时文件目录（高级，一般不用改）')),
+                          const SizedBox(width: 4),
+                          GlyphIcon(
+                            _showEngineTempDirs
+                                ? Glyphs.chevronDown
+                                : Glyphs.chevronForward,
+                            size: 16,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_showEngineTempDirs) ...[
+                    TelaPathField(
+                      key: const Key('engine-work-dir-field'),
+                      controller: _workDirController,
+                      label: tr('引擎工作目录（临时上传与中间文件，留空默认 cache/work）'),
+                      hint: '',
+                      kind: TelaPathPickerKind.directory,
+                      dialogTitle: tr('选择引擎工作目录'),
+                      enabled: !busy,
+                    ),
+                    TelaPathField(
+                      key: const Key('engine-cache-dir-field'),
+                      controller: _cacheDirController,
+                      label: tr('缓存目录（可选，留空使用默认缓存目录）'),
+                      hint: '',
+                      kind: TelaPathPickerKind.directory,
+                      dialogTitle: tr('选择 Tela 缓存目录'),
+                      enabled: !busy,
+                      errorText: _errors['cacheDir'],
+                      onChanged: (_) => _clearError('cacheDir'),
+                    ),
+                  ],
+                ],
                 _LabeledField(
                   controller: _apiKeyController,
                   label: tr('Tela API Key（可选，留空保持不变）'),
@@ -4117,17 +4410,13 @@ class _SettingsPageState extends State<_SettingsPage> {
             ),
           ),
           const SizedBox(height: _sectionGap),
-          Card(
+          TelaCard(
             inert: true,
             padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  tr('服务连接'),
-                  style: telaCardTitleStyle(context)
-                      .copyWith(color: colors.onSurface),
-                ),
+                Text(tr('服务连接'), style: telaCardTitleStyle(context)),
                 const SizedBox(height: 6),
                 ListRow(
                   leading: GlyphIcon(
@@ -4265,7 +4554,7 @@ class _TasksPageState extends State<_TasksPage> {
                 children: [
                   Expanded(
                     flex: 5,
-                    child: Card(
+                    child: TelaCard(
                       inert: true,
                       padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
                       child: Column(
@@ -4332,7 +4621,7 @@ class _TasksPageState extends State<_TasksPage> {
                   Expanded(
                     flex: 7,
                     child: selected == null
-                        ? Card(
+                        ? TelaCard(
                             inert: true,
                             child: _EmptyState(
                               message: tr('选择一个任务'),
@@ -4375,7 +4664,7 @@ class _TaskDetailCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
     final error = task.error;
-    return Card(
+    return TelaCard(
       inert: true,
       padding: EdgeInsets.zero,
       child: SingleChildScrollView(
@@ -4463,7 +4752,7 @@ class _LogsPage extends StatelessWidget {
             ],
             const SizedBox(height: _sectionGap),
             Expanded(
-              child: Card(
+              child: TelaCard(
                 inert: true,
                 padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
                 child: logs.isEmpty
@@ -4630,9 +4919,27 @@ class _AiGuideButton extends StatelessWidget {
   final CoreController controller;
 
   Future<void> _openGuide(BuildContext context) async {
+    final launch = CoreLaunchSpec.discover(configPath: controller.configPath);
+    final rootDir = launch?.coreRootDirectory;
+    final configuredInput =
+        (_nested(controller.config?.config, ['core', 'inputDir']) ?? '')
+            .toString()
+            .trim();
+    final configuredOutput =
+        (_nested(controller.config?.config, ['core', 'outputDir']) ?? '')
+            .toString()
+            .trim();
     final guide = buildTelaAiGuide(
       english: TelaStrings.current.isEnglish,
       baseUrl: controller.api.baseUrl,
+      cliPrefix: launch?.agentCommandPrefix ?? 'tela-core',
+      configPath: controller.configPath,
+      inputDir: configuredInput.isNotEmpty
+          ? configuredInput
+          : (rootDir != null ? p.join(rootDir, 'input') : 'input'),
+      outputDir: configuredOutput.isNotEmpty
+          ? configuredOutput
+          : (rootDir != null ? p.join(rootDir, 'output') : 'output'),
     );
     final copied = await showFloatingDialog<bool>(
       context: context,
@@ -4893,42 +5200,6 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
-class _DashboardCardHeader extends StatelessWidget {
-  const _DashboardCardHeader({
-    required this.icon,
-    required this.title,
-    this.trailing,
-  });
-
-  final Glyph icon;
-  final String title;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colorScheme;
-    return Row(
-      children: [
-        GlyphIcon(icon, size: 20, color: colors.primary),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: telaCardTitleStyle(context)
-                .copyWith(color: colors.onSurface),
-          ),
-        ),
-        if (trailing case final trailing?) ...[
-          const SizedBox(width: 8),
-          trailing,
-        ],
-      ],
-    );
-  }
-}
-
 class _OverviewDefaultsCard extends StatelessWidget {
   const _OverviewDefaultsCard({
     required this.controller,
@@ -4938,91 +5209,130 @@ class _OverviewDefaultsCard extends StatelessWidget {
   final CoreController controller;
   final VoidCallback onOpenProfiles;
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildCell(
+    BuildContext context,
+    int index,
+    Map<String, String> defaults,
+    bool busy,
+  ) {
     final colors = context.colorScheme;
     final features = controller.features;
-    final busy = controller.loading || controller.actionInProgress;
+    final use = _overviewFeatureUses[index];
+    final usageLabel = _capabilityNames[use] ?? use;
+    final modelLabel = use == 'video.remix' && defaults[use] == null
+        ? tr('跟随源视频')
+        : controller.profileName(defaults[use]);
+
+    return TelaInsetBlock(
+      radius: 11,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              usageLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: Tooltip(
+              message: modelLabel,
+              child: Text(
+                modelLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.left,
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(fontSize: 11, color: colors.onSurfaceVariant),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          _CompactSwitch(
+            key: Key('feature-switch-$use'),
+            value: features.isEnabledForUse(use),
+            semanticLabel: tr('启用{label}', {'label': usageLabel}),
+            onChanged: busy
+                ? null
+                : (enabled) {
+                    controller.setFeatures(
+                      features.withUseEnabled(use, enabled),
+                    );
+                  },
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final defaults = controller.profiles?.defaults ?? const <String, String>{};
-    return Card(
+    final busy = controller.loading || controller.actionInProgress;
+    return TelaCard(
       key: const Key('overview-defaults-card'),
       onPressed: onOpenProfiles,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _DashboardCardHeader(
-            icon: TelaGlyphs.profiles,
-            title: tr('默认模型'),
-            trailing: _cardTrailingAction(context, tr('管理')),
+          SizedBox(
+            height: 20,
+            child: TelaCardHeader(
+              icon: TelaGlyphs.profiles,
+              title: tr('默认模型'),
+              statusChip: Flexible(
+                child: Text(
+                  tr('（开启/关闭对应能力）'),
+                  key: const Key('overview-defaults-hint'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyle.caption1
+                      .of(context)
+                      .copyWith(
+                        fontSize: 11,
+                        color: context.colorScheme.onSurfaceVariant,
+                      ),
+                ),
+              ),
+              trailing: _cardTrailingAction(context, tr('管理')),
+            ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 10),
           Expanded(
             child: Column(
               children: [
-                for (final (index, use) in _overviewFeatureUses.indexed) ...[
+                for (var row = 0; row < 4; row++) ...[
                   Expanded(
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Expanded(
-                          flex: 6,
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Padding(
-                              padding: const EdgeInsets.only(left: 28),
-                              child: Text(
-                                _capabilityNames[use] ?? use,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.left,
-                                style: telaRowTitleStyle(context)
-                                    .copyWith(color: colors.onSurface),
-                              ),
-                            ),
-                          ),
+                          child: _buildCell(context, row * 2, defaults, busy),
                         ),
+                        const SizedBox(width: 8),
                         Expanded(
-                          flex: 5,
-                          child: Text(
-                            use == 'video.remix' && defaults[use] == null
-                                ? tr('跟随源视频')
-                                : controller.profileName(defaults[use]),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: AppTextStyle.subheadline
-                                .of(context)
-                                .copyWith(color: colors.onSurfaceVariant),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 64,
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: 12),
-                              child: _CompactSwitch(
-                                key: Key('feature-switch-$use'),
-                                value: features.isEnabledForUse(use),
-                                semanticLabel: tr('启用{label}', {
-                                  'label': _capabilityNames[use] ?? use,
-                                }),
-                                onChanged: busy
-                                    ? null
-                                    : (enabled) {
-                                        controller.setFeatures(
-                                          features.withUseEnabled(use, enabled),
-                                        );
-                                      },
-                              ),
-                            ),
+                          child: _buildCell(
+                            context,
+                            row * 2 + 1,
+                            defaults,
+                            busy,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  if (index != _overviewFeatureUses.length - 1)
-                    const Divider(height: 1),
+                  if (row != 3) const SizedBox(height: 6),
                 ],
               ],
             ),
@@ -5077,8 +5387,8 @@ class _CompactSwitch extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: enabled ? toggle : null,
           child: AnimatedContainer(
-            width: 52,
-            height: 22,
+            width: 50,
+            height: 24,
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             padding: const EdgeInsets.all(3),
@@ -5089,8 +5399,8 @@ class _CompactSwitch extends StatelessWidget {
             child: Align(
               alignment: value ? Alignment.centerRight : Alignment.centerLeft,
               child: AnimatedContainer(
-                width: 16,
-                height: 16,
+                width: 18,
+                height: 18,
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
                 decoration: ShapeDecoration(
@@ -5123,72 +5433,82 @@ class _OverviewTasksCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
     final recent = tasks.take(4).toList(growable: false);
-    return Card(
+    return TelaCard(
       key: const Key('overview-tasks-card'),
       onPressed: onOpenTasks,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _DashboardCardHeader(
-            icon: TelaGlyphs.tasks,
-            title: tr('最近任务'),
-            trailing: _cardTrailingAction(context, tr('查看全部')),
+          SizedBox(
+            height: 20,
+            child: TelaCardHeader(
+              icon: TelaGlyphs.tasks,
+              title: tr('最近任务'),
+              trailing: _cardTrailingAction(context, tr('查看全部')),
+            ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 10),
           Expanded(
             child: recent.isEmpty
-                ? Center(
-                    child: Text(
-                      tr('暂无任务'),
-                      style: telaLabelStyle(context)
-                          .copyWith(color: colors.onSurfaceVariant),
+                ? TelaInsetBlock(
+                    radius: 13,
+                    child: Center(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          GlyphIcon(
+                            TelaGlyphs.tasks,
+                            size: 18,
+                            color: colors.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            tr('暂无任务'),
+                            style: telaLabelStyle(context)
+                                .copyWith(color: colors.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 : Column(
                     children: [
                       for (final (index, task) in recent.indexed) ...[
                         Expanded(
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Center(
-                                  child: _TaskStatusChip(status: task.status),
-                                ),
-                              ),
-                              Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      _taskCommandLabel(task.command),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: telaRowTitleStyle(context)
-                                          .copyWith(color: colors.onSurface),
+                          child: TelaInsetBlock(
+                            radius: 12,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Row(
+                              children: [
+                                _TaskStatusChip(status: task.status),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    _taskCommandLabel(task.command),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.left,
+                                    style: telaRowTitleStyle(context).copyWith(
+                                      fontSize: 13,
+                                      color: colors.onSurface,
                                     ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      _formatDateTime(task.createdAt),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppTextStyle.footnote
-                                          .of(context)
-                                          .copyWith(
-                                            color: colors.onSurfaceVariant,
-                                          ),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 8),
+                                Text(
+                                  _formatDateTime(task.createdAt),
+                                  maxLines: 1,
+                                  style: AppTextStyle.caption1
+                                      .of(context)
+                                      .copyWith(color: colors.onSurfaceVariant),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         if (index != recent.length - 1)
-                          const Divider(height: 1),
+                          const SizedBox(height: 6),
                       ],
                     ],
                   ),
@@ -5208,13 +5528,19 @@ class _TaskStatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = _taskStatusColor(context, status);
     return Surface(
-      color: color.withValues(alpha: 0.14),
-      shape: AppShape.all(8),
+      color: color.withValues(alpha: 0.15),
+      shape: AppShape.full,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         child: Text(
           _taskStatusLabel(status),
-          style: AppTextStyle.footnote.of(context).copyWith(color: color),
+          style: AppTextStyle.caption1
+              .of(context)
+              .copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
         ),
       ),
     );
@@ -5226,18 +5552,18 @@ void _showAppBanner(BuildContext context, String message) {
 }
 
 Widget _cardTrailingAction(BuildContext context, String label) {
-  final primary = context.colorScheme.primary;
+  final muted = context.colorScheme.onSurfaceVariant;
   return Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       Text(
         label,
-        style: AppTextStyle.subheadline
-            .of(context, emphasized: true)
-            .copyWith(color: primary),
+        style: AppTextStyle.caption1
+            .of(context)
+            .copyWith(color: muted, fontWeight: FontWeight.w500),
       ),
-      const SizedBox(width: 2),
-      GlyphIcon(Glyphs.chevronForward, size: 18, color: primary),
+      const SizedBox(width: 1),
+      GlyphIcon(Glyphs.chevronForward, size: 15, color: muted),
     ],
   );
 }
@@ -5261,12 +5587,11 @@ String _capabilityLabelFor(CoreController controller, String id) {
 
 Color _taskStatusColor(BuildContext context, String status) {
   final colors = context.colorScheme;
-  final dark = Theme.of(context).brightness == Brightness.dark;
   return switch (status) {
-    'succeeded' => dark ? const Color(0xFF58D68D) : const Color(0xFF1B8A57),
+    'succeeded' => colors.success,
     'failed' => colors.error,
     'running' => colors.primary,
-    'queued' => colors.tertiary,
+    'queued' => colors.warning,
     'canceled' => colors.onSurfaceVariant,
     _ => colors.onSurfaceVariant,
   };
@@ -5396,6 +5721,14 @@ class _DashboardPageState extends State<_DashboardPage> {
   SystemMemoryTelemetry? _memory;
   final List<double> _gpuSamples = [];
   final List<double> _vramSamples = [];
+
+  String _modelDownloadDir() {
+    final configured =
+        (_nested(widget.controller.config?.config, ['tela', 'modelsDir']) ?? '')
+            .toString();
+    if (configured.trim().isNotEmpty) return configured.trim();
+    return p.join(portableRootDirectory(), 'model');
+  }
   final List<double> _queueSamples = [];
   int _gpuRevision = 0;
   int _vramRevision = 0;
@@ -5498,7 +5831,7 @@ class _DashboardPageState extends State<_DashboardPage> {
     final controller = widget.controller;
     if (controller.liveError != null) return null;
     final engine = controller.status?.engine;
-    if (engine == null || engine.status != 'ready') return null;
+    if (engine == null || !_isEngineLiveForDisplay(controller)) return null;
     final health = controller.telaHealth;
     final metrics = controller.telaMetrics;
     final active = health?.jobsInProgress ?? metrics?.jobsActive?.round();
@@ -5511,22 +5844,24 @@ class _DashboardPageState extends State<_DashboardPage> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final colors = context.colorScheme;
-    final engineReady = controller.status?.engine.status == 'ready';
+    final engineReady = _isEngineLiveForDisplay(controller);
     final gpu = _gpu;
     final memory = _memory;
 
     return SafeArea(
       left: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _PageHeader(
-              title: tr('仪表盘'),
+        padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PageHeader(
+            title: tr('仪表盘'),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  ModelDownloadGuideButton(modelDir: _modelDownloadDir()),
+                  const SizedBox(width: 8),
                   _AiGuideButton(controller: controller),
                   const SizedBox(width: 8),
                   _RefreshButton(controller: controller),
@@ -5537,21 +5872,18 @@ class _DashboardPageState extends State<_DashboardPage> {
               const SizedBox(height: 8),
               _ErrorBanner(message: message),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Expanded(
               child: Column(
                 key: const Key('dashboard-grid'),
                 children: [
                   Expanded(
-                    flex: 4,
+                    flex: 28,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Expanded(
-                          child: _EngineStatusCard(
-                            controller: controller,
-                            gpu: gpu,
-                          ),
+                          child: _EngineStatusCard(controller: controller),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -5568,7 +5900,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                                       : '${gpu.utilizationPercent.round()}%',
                                   samples: List.unmodifiable(_gpuSamples),
                                   revision: _gpuRevision,
-                                  minScale: 100,
+                                  minScale: 20,
                                   color: colors.primary,
                                   available: gpu != null,
                                   unavailableMessage: tr('GPU 数据不可用'),
@@ -5586,8 +5918,8 @@ class _DashboardPageState extends State<_DashboardPage> {
                                             '${_gibValue(gpu.memoryTotalBytes)}G',
                                   samples: List.unmodifiable(_vramSamples),
                                   revision: _vramRevision,
-                                  minScale: 100,
-                                  color: colors.tertiary,
+                                  minScale: 40,
+                                  color: colors.primary,
                                   available: gpu != null,
                                   unavailableMessage: tr('显存数据不可用'),
                                 ),
@@ -5600,7 +5932,26 @@ class _DashboardPageState extends State<_DashboardPage> {
                   ),
                   const SizedBox(height: 12),
                   Expanded(
-                    flex: 3,
+                    flex: 9,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _EngineResourceBar(
+                            controller: controller,
+                            gpu: gpu,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _EngineReleaseBar(controller: controller),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    flex: 24,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -5627,7 +5978,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                   ),
                   const SizedBox(height: 12),
                   Expanded(
-                    flex: 4,
+                    flex: 27,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -5659,12 +6010,29 @@ class _DashboardPageState extends State<_DashboardPage> {
 
 enum _EnginePhase { disconnected, stopped, starting, stopping, running, failed }
 
-_EnginePhase _enginePhaseOf(CoreEngineStatus? engine, String? transition) {
+bool _isEngineLiveForDisplay(CoreController controller) {
+  final engine = controller.status?.engine;
+  if (engine == null || controller.liveError != null) return false;
+  if (engine.mode == 'external') {
+    return engine.status == 'external' || engine.status == 'ready'
+        ? controller.telaHealth != null
+        : false;
+  }
+  return engine.status == 'ready';
+}
+
+_EnginePhase _enginePhaseOf(
+  CoreEngineStatus? engine,
+  String? transition, {
+  bool? externalReachable,
+}) {
   if (transition == 'starting') return _EnginePhase.starting;
   if (transition == 'stopping') return _EnginePhase.stopping;
   if (engine == null) return _EnginePhase.disconnected;
-  if (engine.mode == 'external' && engine.status != 'ready') {
-    return _EnginePhase.disconnected;
+  if (engine.mode == 'external') {
+    return externalReachable == true
+        ? _EnginePhase.running
+        : _EnginePhase.disconnected;
   }
   return switch (engine.status) {
     'ready' => _EnginePhase.running,
@@ -5687,13 +6055,6 @@ String _enginePhaseLabel(_EnginePhase phase, {bool checking = false}) {
   };
 }
 
-class _EngineResourceOption {
-  const _EngineResourceOption({required this.value, required this.label});
-
-  final String value;
-  final String label;
-}
-
 String _engineVramBudgetLabel(String value) {
   final normalized = value.trim().toLowerCase();
   if (normalized.isEmpty || normalized == 'auto') return tr('自动');
@@ -5703,69 +6064,59 @@ String _engineVramBudgetLabel(String value) {
   return '$amount${match.group(2) == 'gb' ? 'G' : 'M'}';
 }
 
-List<_EngineResourceOption> _engineVramOptions({
-  required double? totalBytes,
-  required String current,
-}) {
-  const sizes = [3, 4, 6, 8, 12, 16, 24, 32, 40, 48, 64, 80];
-  final total = totalBytes == null ? 0.0 : totalBytes / (1024 * 1024 * 1024);
-  final normalized = current.trim().toLowerCase();
-  final options = <_EngineResourceOption>[
-    _EngineResourceOption(value: 'auto', label: tr('自动')),
-  ];
-  for (final size in sizes) {
-    if (total <= 0 || size < total + 0.5) {
-      options.add(_EngineResourceOption(value: '${size}gb', label: '${size}G'));
-    }
-  }
-  if (normalized.isNotEmpty &&
-      !options.any((option) => option.value == normalized)) {
-    options.add(
-      _EngineResourceOption(
-        value: normalized,
-        label: _engineVramBudgetLabel(normalized),
-      ),
-    );
-  }
-  return options;
+double? _engineVramBudgetGb(String value) {
+  final match = RegExp(r'^(\d+)(gb|mb)$')
+      .firstMatch(value.trim().toLowerCase());
+  if (match == null) return null;
+  final amount = double.parse(match.group(1)!);
+  return match.group(2) == 'gb' ? amount : amount / 1024;
 }
 
-List<_EngineResourceOption> _engineGpuOptions(int current) {
-  final values = <int>{100, 90, 80, 70, 60, 50, 40, 30, 20, 10};
-  if (current >= 10 && current <= 100) values.add(current);
-  final sorted = values.toList()..sort((left, right) => right.compareTo(left));
-  return [
-    for (final value in sorted)
-      _EngineResourceOption(value: '$value', label: '$value%'),
-  ];
-}
-
-class _EngineResourcePicker extends StatelessWidget {
-  const _EngineResourcePicker({
+/// Compact button that opens a continuous slider popover instead of a fixed
+/// preset menu. Dragging previews locally; releasing commits one API update.
+class _EngineResourceSliderPicker extends StatelessWidget {
+  const _EngineResourceSliderPicker({
     required this.controlKey,
+    required this.sliderKey,
+    required this.doneKey,
     required this.label,
-    required this.currentValue,
     required this.currentLabel,
-    required this.options,
+    required this.title,
+    required this.min,
+    required this.max,
+    required this.initialValue,
+    required this.initialAuto,
+    required this.formatValue,
     required this.enabled,
     required this.tooltip,
-    required this.onSelected,
+    required this.controller,
+    required this.isVram,
+    required this.onCommit,
   });
 
   final Key controlKey;
+  final Key sliderKey;
+  final Key doneKey;
   final String label;
-  final String currentValue;
   final String currentLabel;
-  final List<_EngineResourceOption> options;
+  final String title;
+  final double min;
+  final double max;
+  final double initialValue;
+  final bool initialAuto;
+  final String Function(int value) formatValue;
   final bool enabled;
   final String tooltip;
-  final ValueChanged<String> onSelected;
+  final CoreController controller;
+  final bool isVram;
+  final Future<void> Function(double value, bool auto) onCommit;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
     final muted = colors.onSurface.withValues(alpha: 0.38);
     return PopupAnchor(
+      placement: PopupPlacement.belowPoint,
       targetBuilder: (open) => Tooltip(
         message: tooltip,
         child: OutlinedButton(
@@ -5799,14 +6150,531 @@ class _EngineResourcePicker extends StatelessWidget {
           ),
         ),
       ),
-      popupBuilder: (context) => PopupMenu(
-        items: [
-          for (final option in options)
-            PopupMenuItem(
-              label: option.label,
-              checked: option.value == currentValue,
-              onPressed: enabled ? () => onSelected(option.value) : null,
+      popupBuilder: (popupContext) => _ResourceSliderPanel(
+        title: title,
+        min: min,
+        max: max,
+        initialValue: initialValue.clamp(min, max),
+        initialAuto: initialAuto,
+        formatValue: formatValue,
+        controller: controller,
+        isVram: isVram,
+        onCommit: onCommit,
+        sliderKey: sliderKey,
+        doneKey: doneKey,
+      ),
+    );
+  }
+}
+
+class _ResourceSliderPanel extends StatefulWidget {
+  const _ResourceSliderPanel({
+    required this.title,
+    required this.min,
+    required this.max,
+    required this.initialValue,
+    required this.initialAuto,
+    required this.formatValue,
+    required this.controller,
+    required this.isVram,
+    required this.onCommit,
+    required this.sliderKey,
+    required this.doneKey,
+  });
+
+  final String title;
+  final double min;
+  final double max;
+  final double initialValue;
+  final bool initialAuto;
+  final String Function(int value) formatValue;
+  final CoreController controller;
+  final bool isVram;
+  final Future<void> Function(double value, bool auto) onCommit;
+  final Key sliderKey;
+  final Key doneKey;
+
+  @override
+  State<_ResourceSliderPanel> createState() => _ResourceSliderPanelState();
+}
+
+/// Circular 20px thumb on a continuous 16px track: warm-white surface fill,
+/// 2px accent ring, soft drop shadow, and a subtle accent halo while pressed.
+/// Replaces prism_ui's default 4px vertical bar thumb and gapped track.
+class _TelaCircleThumbSliderShape extends SliderShape {
+  const _TelaCircleThumbSliderShape(this._colors);
+
+  final ColorScheme _colors;
+
+  static const _trackHeight = 16.0;
+  static const _thumbRadius = 10.0;
+
+  @override
+  double get height => 38;
+
+  @override
+  double get thumbInset => 14;
+
+  @override
+  void paint(
+    Canvas canvas,
+    Size size, {
+    required double value,
+    required double activation,
+    required bool enabled,
+    required int? divisions,
+    required TextDirection textDirection,
+  }) {
+    final centerY = size.height / 2;
+    final travel = size.width - thumbInset * 2;
+    final t = textDirection == TextDirection.ltr ? value : 1 - value;
+    final x = thumbInset + travel * t.clamp(0.0, 1.0);
+    final center = Offset(x, centerY);
+    final accent = enabled
+        ? _colors.primary
+        : _colors.onSurface.withValues(alpha: 0.38);
+    final trackColor = enabled
+        ? _colors.secondaryContainer
+        : _colors.onSurface.withValues(alpha: 0.12);
+
+    // Full rounded inactive track, then active portion (end hidden under thumb).
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, centerY - _trackHeight / 2, size.width, _trackHeight),
+        const Radius.circular(_trackHeight / 2),
+      ),
+      Paint()..color = trackColor,
+    );
+    if (x > 0) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(
+            0,
+            centerY - _trackHeight / 2,
+            math.min(x, size.width),
+            _trackHeight,
+          ),
+          const Radius.circular(_trackHeight / 2),
+        ),
+        Paint()..color = accent,
+      );
+    }
+
+    if (enabled && activation > 0) {
+      canvas.drawCircle(
+        center,
+        _thumbRadius + 7 * activation,
+        Paint()..color = _colors.primary.withValues(alpha: 0.16 * activation),
+      );
+    }
+
+    // Soft drop shadow and opaque surface disc.
+    canvas.drawCircle(
+      center + const Offset(0, 1.2),
+      _thumbRadius,
+      Paint()
+        ..color = const Color(0xFF000000)
+            .withValues(alpha: enabled ? 0.16 : 0.06)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4),
+    );
+    // Fixed warm-white disc keeps the knob crisp on both light and dark themes.
+    canvas.drawCircle(
+      center,
+      _thumbRadius,
+      Paint()..color = const Color(0xFFFFF8F2),
+    );
+    canvas.drawCircle(
+      center,
+      _thumbRadius - 1,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = accent,
+    );
+  }
+}
+
+class _ResourceSliderPanelState extends State<_ResourceSliderPanel> {
+  late double _value = widget.initialValue;
+  late bool _auto = widget.initialAuto;
+  late double _savedValue = widget.initialValue;
+  late bool _savedAuto = widget.initialAuto;
+  bool _saving = false;
+
+  Future<void> _commit(double value, bool auto) async {
+    if (_saving) return;
+    setState(() {
+      _value = value;
+      _auto = auto;
+      _saving = true;
+    });
+    await widget.onCommit(value, auto);
+    if (!mounted) return;
+    final resources = widget.controller.status?.engine.resources;
+    var nextValue = value;
+    var nextAuto = auto;
+    if (resources != null) {
+      if (widget.isVram) {
+        nextAuto = resources.vramBudget.trim().toLowerCase() == 'auto';
+        nextValue = _engineVramBudgetGb(resources.vramBudget) ?? nextValue;
+      } else {
+        nextValue = resources.gpuLimit.toDouble();
+      }
+    }
+    setState(() {
+      _saving = false;
+      _auto = nextAuto;
+      _value = nextValue.clamp(widget.min, widget.max);
+      _savedValue = _value;
+      _savedAuto = _auto;
+    });
+  }
+
+  void _onChanged(double value) {
+    final snapped = value.roundToDouble();
+    if (snapped == _value && !_auto) return;
+    setState(() {
+      _value = snapped;
+      _auto = false;
+    });
+  }
+
+  void _onChangeEnd(double value) {
+    final next = value.roundToDouble();
+    if (_auto == _savedAuto && (next - _savedValue).abs() < 0.001) return;
+    unawaited(_commit(next, false));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final valueLabel = _auto ? tr('自动') : widget.formatValue(_value.round());
+    return Surface(
+      color: colors.surfaceContainerHigh,
+      shape: AppShape.all(22),
+      elevation: 16,
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: 300,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      style: AppTextStyle.caption1
+                          .of(context, emphasized: true)
+                          .copyWith(
+                            fontSize: 12,
+                            color: colors.onSurfaceVariant,
+                          ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    valueLabel,
+                    maxLines: 1,
+                    style: AppTextStyle.subheadline
+                        .of(context, emphasized: true)
+                        .copyWith(fontSize: 16, color: colors.primary),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              // Continuous track without tick dots; values snap to whole units.
+              Slider(
+                key: widget.sliderKey,
+                min: widget.min,
+                max: widget.max,
+                value: _value,
+                shape: _TelaCircleThumbSliderShape(colors),
+                onChanged: _saving ? null : _onChanged,
+                onChangeEnd: _saving ? null : _onChangeEnd,
+              ),
+              Row(
+                children: [
+                  Text(
+                    widget.formatValue(widget.min.round()),
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(fontSize: 11, color: colors.onSurfaceVariant),
+                  ),
+                  const Spacer(),
+                  Text(
+                    widget.formatValue(widget.max.round()),
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(fontSize: 11, color: colors.onSurfaceVariant),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  if (widget.isVram) ...[
+                    PressSurface(
+                      key: const Key('engine-vram-auto'),
+                      fill: _auto
+                          ? colors.primary.withValues(alpha: 0.16)
+                          : colors.surface,
+                      shape: AppShape.all(14),
+                      onPressed: _saving || _auto
+                          ? null
+                          : () => unawaited(_commit(_value, true)),
+                      minimum: const BoxConstraints(minHeight: 28),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        child: Text(
+                          tr('自动（不限制）'),
+                          maxLines: 1,
+                          style: AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: _auto
+                                    ? colors.primary
+                                    : colors.onSurfaceVariant,
+                              ),
+                        ),
+                      ),
+                    ),
+                  ] else
+                    Text(
+                      tr('100% 为不限制'),
+                      maxLines: 1,
+                      style: AppTextStyle.caption1
+                          .of(context)
+                          .copyWith(
+                            fontSize: 11,
+                            color: colors.onSurfaceVariant,
+                          ),
+                    ),
+                  const Spacer(),
+                  OutlinedButton(
+                    key: widget.doneKey,
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: ButtonStyle.from(
+                      minimumSize: const Size(56, 28),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 2,
+                      ),
+                    ),
+                    child: Text(
+                      tr('关闭'),
+                      style: AppTextStyle.caption1.of(
+                        context,
+                        emphasized: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _saveEngineResources(
+  BuildContext context,
+  CoreController controller, {
+  String? vramBudget,
+  int? gpuLimit,
+}) async {
+  final current =
+      controller.status?.engine.resources ??
+      const CoreEngineResources(vramBudget: 'auto', gpuLimit: 100);
+  final running = controller.status?.engine.status == 'ready';
+  final saved = await controller.setEngineResources(
+    vramBudget: vramBudget ?? current.vramBudget,
+    gpuLimit: gpuLimit ?? current.gpuLimit,
+  );
+  if (!context.mounted) return;
+  if (saved) {
+    _showAppBanner(context, running ? tr('已保存，重启引擎后生效') : tr('已保存'));
+  }
+}
+
+class _EngineResourceBar extends StatelessWidget {
+  const _EngineResourceBar({required this.controller, required this.gpu});
+
+  final CoreController controller;
+  final GpuTelemetry? gpu;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final engine = controller.status?.engine;
+    final external = engine?.mode == 'external';
+    final busy = controller.loading || controller.actionInProgress;
+    final resources =
+        engine?.resources ??
+        const CoreEngineResources(vramBudget: 'auto', gpuLimit: 100);
+    final resourceEnabled =
+        controller.status != null &&
+        controller.liveError == null &&
+        !external &&
+        !busy;
+    final vramCurrentGb = _engineVramBudgetGb(resources.vramBudget);
+    final totalBytes = gpu?.memoryTotalBytes;
+    final totalGb = totalBytes == null
+        ? 0
+        : (totalBytes / (1024 * 1024 * 1024)).ceil();
+    final maxVramGb = math
+        .max(totalGb > 0 ? totalGb : 24, vramCurrentGb?.ceil() ?? 0)
+        .toDouble()
+        .clamp(2.0, 1024.0)
+        .toDouble();
+
+    return TelaCard(
+      key: const Key('engine-resource-bar'),
+      inert: true,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+      child: Row(
+        children: [
+          GlyphIcon(
+            TelaGlyphs.settings,
+            size: 16,
+            color: colors.onSurfaceVariant,
+          ),
+          const SizedBox(width: 7),
+          Text(
+            tr('运行限制'),
+            maxLines: 1,
+            style: telaMetricLabelStyle(context)
+                .copyWith(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(width: 12),
+          _EngineResourceSliderPicker(
+            controlKey: const Key('engine-vram-limit'),
+            sliderKey: const Key('engine-vram-slider'),
+            doneKey: const Key('engine-vram-slider-done'),
+            label: tr('显存'),
+            currentLabel: _engineVramBudgetLabel(resources.vramBudget),
+            title: tr('显存上限'),
+            min: 1,
+            max: maxVramGb,
+            initialValue:
+                vramCurrentGb ?? maxVramGb, // 'auto' parks at full scale.
+            initialAuto:
+                resources.vramBudget.trim().toLowerCase() == 'auto' ||
+                resources.vramBudget.trim().isEmpty,
+            formatValue: (value) => '${value}G',
+            enabled: resourceEnabled,
+            tooltip: external
+                ? tr('外部 Tela 引擎不可设置')
+                : tr('显存上限：限制 Tela 可使用的显存，给其他程序留空间（重启引擎后生效）'),
+            controller: controller,
+            isVram: true,
+            onCommit: (value, auto) => _saveEngineResources(
+              context,
+              controller,
+              vramBudget: auto ? 'auto' : '${value.round()}gb',
             ),
+          ),
+          const SizedBox(width: 8),
+          _EngineResourceSliderPicker(
+            controlKey: const Key('engine-gpu-limit'),
+            sliderKey: const Key('engine-gpu-slider'),
+            doneKey: const Key('engine-gpu-slider-done'),
+            label: 'GPU',
+            currentLabel: '${resources.gpuLimit}%',
+            title: tr('GPU 上限'),
+            min: 10,
+            max: 100,
+            initialValue: resources.gpuLimit.toDouble(),
+            initialAuto: false,
+            formatValue: (value) => '$value%',
+            enabled: resourceEnabled,
+            tooltip: external
+                ? tr('外部 Tela 引擎不可设置')
+                : tr('GPU 上限：限制 Tela 的 GPU 使用率，降低占用会变慢（重启引擎后生效）'),
+            controller: controller,
+            isVram: false,
+            onCommit: (value, auto) => _saveEngineResources(
+              context,
+              controller,
+              gpuLimit: value.round(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EngineReleaseBar extends StatelessWidget {
+  const _EngineReleaseBar({required this.controller});
+
+  final CoreController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final status = controller.status;
+    final engine = status?.engine;
+    final external = engine?.mode == 'external';
+    final busy = controller.loading || controller.actionInProgress;
+    final showActions =
+        status != null &&
+        controller.liveError == null &&
+        engine != null &&
+        (external || engine.status == 'ready' || engine.status == 'external');
+    final releaseEnabled = showActions && !busy;
+
+    return TelaCard(
+      key: const Key('engine-release-bar'),
+      inert: true,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+      child: Row(
+        children: [
+          OutlinedButton.icon(
+            key: const Key('engine-release-memory'),
+            style: ButtonStyle.from(
+              textStyle: telaLabelStyle(context),
+              minimumSize: const Size(0, 34),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              backgroundColor: SurfaceLevel.block.colorOf(colors),
+            ),
+            onPressed: releaseEnabled
+                ? () {
+                    unawaited(controller.freeEngine());
+                  }
+                : null,
+            icon: GlyphIcon(
+              TelaGlyphs.memory,
+              size: 16,
+              color: releaseEnabled
+                  ? colors.primary
+                  : colors.onSurface.withValues(alpha: 0.38),
+            ),
+            label: Text(tr('释放显存')),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              external ? tr('外部引擎由当前 Tela 进程管理') : tr('释放空闲模型驻留，保留引擎进程'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.left,
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(color: colors.onSurfaceVariant),
+            ),
+          ),
         ],
       ),
     );
@@ -5814,29 +6682,9 @@ class _EngineResourcePicker extends StatelessWidget {
 }
 
 class _EngineStatusCard extends StatelessWidget {
-  const _EngineStatusCard({required this.controller, required this.gpu});
+  const _EngineStatusCard({required this.controller});
 
   final CoreController controller;
-  final GpuTelemetry? gpu;
-
-  Future<void> _updateResource(
-    BuildContext context, {
-    String? vramBudget,
-    int? gpuLimit,
-  }) async {
-    final current =
-        controller.status?.engine.resources ??
-        const CoreEngineResources(vramBudget: 'auto', gpuLimit: 100);
-    final running = controller.status?.engine.status == 'ready';
-    final saved = await controller.setEngineResources(
-      vramBudget: vramBudget ?? current.vramBudget,
-      gpuLimit: gpuLimit ?? current.gpuLimit,
-    );
-    if (!context.mounted) return;
-    if (saved) {
-      _showAppBanner(context, running ? tr('已保存，重启引擎后生效') : tr('已保存'));
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -5850,9 +6698,13 @@ class _EngineStatusCard extends StatelessWidget {
     final linkLost = controller.liveError != null && transition == null;
     final phase = linkLost
         ? _EnginePhase.disconnected
-        : _enginePhaseOf(engine, transition);
+        : _enginePhaseOf(
+            engine,
+            transition,
+            externalReachable: controller.telaHealth != null,
+          );
     final connected = status != null && !linkLost;
-    final running = connected && engine?.status == 'ready';
+    final running = connected && phase == _EnginePhase.running;
     final checking = external && phase == _EnginePhase.starting;
     final defaultsConfigured = controller.capabilities.where((item) {
       return controller.profiles?.defaults[item.id] != null;
@@ -5867,17 +6719,12 @@ class _EngineStatusCard extends StatelessWidget {
         : external
         ? tr('Tela 默认模型')
         : defaultsConfigured > 0
-        ? tr('默认配置')
+        ? tr('默认模型绑定')
         : tr('未设置');
     final statusLabel = _enginePhaseLabel(phase, checking: checking);
     final lastError = linkLost
         ? tr('无法获取最新状态')
         : engine?.lastError?.trim() ?? '';
-    final showActions =
-        connected &&
-        engine != null &&
-        (external || engine.status == 'ready' || engine.status == 'external');
-    final releaseEnabled = showActions && !busy;
     final health = controller.telaHealth;
     final loadLabel = health == null
         ? null
@@ -5885,15 +6732,6 @@ class _EngineStatusCard extends StatelessWidget {
         ? tr('模型已加载')
         : tr('模型按需加载');
     final version = health?.version?.trim();
-    final resources =
-        engine?.resources ??
-        const CoreEngineResources(vramBudget: 'auto', gpuLimit: 100);
-    final resourceEnabled = connected && !external && !busy;
-    final vramOptions = _engineVramOptions(
-      totalBytes: gpu?.memoryTotalBytes,
-      current: resources.vramBudget,
-    );
-    final gpuOptions = _engineGpuOptions(resources.gpuLimit);
     final actionTooltip = linkLost
         ? tr('服务未连接')
         : engine == null
@@ -5912,77 +6750,65 @@ class _EngineStatusCard extends StatelessWidget {
         ? tr('停止引擎')
         : tr('启动引擎');
 
-    return Card(
+    return TelaCard(
       key: const Key('engine-card'),
       inert: true,
-      padding: const EdgeInsets.fromLTRB(24, 18, 24, 18),
+      padding: const EdgeInsets.fromLTRB(22, 15, 22, 15),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    GlyphIcon(
-                      TelaGlyphs.engine,
-                      size: 20,
-                      color: colors.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        tr('Tela 引擎'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: telaCardTitleStyle(context)
-                            .copyWith(color: colors.onSurface),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    _EngineStatusChip(
-                      key: const Key('engine-status'),
-                      label: statusLabel,
-                      phase: phase,
-                      spinner:
-                          phase == _EnginePhase.starting ||
-                          phase == _EnginePhase.stopping,
-                    ),
-                  ],
-                ),
+          SizedBox(
+            height: 24,
+            child: TelaCardHeader(
+              icon: TelaGlyphs.engine,
+              title: tr('Tela 引擎'),
+              statusChip: _EngineStatusChip(
+                key: const Key('engine-status'),
+                label: statusLabel,
+                phase: phase,
+                spinner:
+                    phase == _EnginePhase.starting ||
+                    phase == _EnginePhase.stopping,
               ),
-              const SizedBox(width: 8),
-              Text(
-                tr('Tela 版本'),
-                style: telaMetricLabelStyle(context)
-                    .copyWith(color: colors.onSurfaceVariant),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    tr('Tela 版本'),
+                    style: telaMetricLabelStyle(context)
+                        .copyWith(color: colors.onSurfaceVariant),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    version == null || version.isEmpty ? '—' : version,
+                    maxLines: 1,
+                    style: telaMetricLabelStyle(context).copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontFeatures: const [],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 6),
-              Text(
-                version == null || version.isEmpty ? '—' : version,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: telaMetricLabelStyle(context)
-                    .copyWith(color: colors.onSurfaceVariant),
-              ),
-            ],
+            ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
-                  flex: 8,
+                  flex: 7,
                   child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        tr('当前运行配置'),
+                        tr('模型方案'),
+                        maxLines: 1,
                         style: telaLabelStyle(context)
                             .copyWith(color: colors.onSurfaceVariant),
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Tooltip(
                         message: currentConfig,
                         child: Text(
@@ -5990,25 +6816,27 @@ class _EngineStatusCard extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: telaMetricValueStyle(context)
-                              .copyWith(color: colors.onSurface),
+                              .copyWith(fontSize: 24, color: colors.onSurface),
                         ),
                       ),
                       const SizedBox(height: 4),
                       Text(
                         external
                             ? tr('运行配置由外部 Tela 管理')
-                            : tr('视频、图片等任务按各自默认模型自动切换'),
+                            : tr('启动只运行引擎，收到请求时自动切换模型'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: telaMetricLabelStyle(context)
                             .copyWith(color: colors.onSurfaceVariant),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 10),
                       Wrap(
                         spacing: 6,
-                        runSpacing: 6,
+                        runSpacing: 4,
                         children: [
                           if (engine != null)
                             _PillTag(
-                              label: external ? tr('连接已有 Tela') : tr('由本应用启动'),
+                              label: external ? tr('外部 Tela') : tr('本应用托管'),
                             ),
                           if (loadLabel != null)
                             Tooltip(
@@ -6033,139 +6861,66 @@ class _EngineStatusCard extends StatelessWidget {
                           ),
                         ),
                       ],
-                      const Spacer(),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          _EngineResourcePicker(
-                            controlKey: const Key('engine-vram-limit'),
-                            label: tr('显存'),
-                            currentValue: resources.vramBudget,
-                            currentLabel: _engineVramBudgetLabel(
-                              resources.vramBudget,
-                            ),
-                            options: vramOptions,
-                            enabled: resourceEnabled,
-                            tooltip: external
-                                ? tr('外部 Tela 引擎不可设置')
-                                : tr('显存上限：限制 Tela 可使用的显存，给其他程序留空间（重启引擎后生效）'),
-                            onSelected: (value) => unawaited(
-                              _updateResource(context, vramBudget: value),
-                            ),
-                          ),
-                          _EngineResourcePicker(
-                            controlKey: const Key('engine-gpu-limit'),
-                            label: 'GPU',
-                            currentValue: '${resources.gpuLimit}',
-                            currentLabel: '${resources.gpuLimit}%',
-                            options: gpuOptions,
-                            enabled: resourceEnabled,
-                            tooltip: external
-                                ? tr('外部 Tela 引擎不可设置')
-                                : tr(
-                                    'GPU 上限：限制 Tela 的 GPU 使用率，降低占用会变慢（重启引擎后生效）',
-                                  ),
-                            onSelected: (value) => unawaited(
-                              _updateResource(
-                                context,
-                                gpuLimit: int.parse(value),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Expanded(
                   flex: 5,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final actionSize = math
-                                .min(
-                                  120.0,
-                                  math.min(
-                                    constraints.maxWidth - 8,
-                                    constraints.maxHeight - 8,
-                                  ),
-                                )
-                                .clamp(80.0, 120.0)
-                                .toDouble();
-                            return Center(
-                              child: external
-                                  ? TelaEngineCheckButton(
-                                      key: const Key('engine-check-button'),
-                                      busy: engineBusy,
-                                      enabled: connected && engine != null,
-                                      tooltip: actionTooltip,
-                                      size: actionSize,
-                                      onPressed: connected && engine != null
-                                          ? () {
-                                              unawaited(
-                                                controller.startEngine(),
-                                              );
-                                            }
-                                          : null,
-                                    )
-                                  : TelaEngineToggle(
-                                      key: const Key('engine-toggle'),
-                                      running: running,
-                                      busy: engineBusy,
-                                      enabled: connected && engine != null,
-                                      tooltip: actionTooltip,
-                                      onPressed: connected && engine != null
-                                          ? running
-                                                ? () {
-                                                    unawaited(
-                                                      controller.stopEngine(),
-                                                    );
-                                                  }
-                                                : () {
-                                                    unawaited(
-                                                      controller.startEngine(),
-                                                    );
-                                                  }
-                                          : null,
-                                      size: actionSize,
-                                    ),
-                            );
-                          },
-                        ),
-                      ),
-                      Center(
-                        child: OutlinedButton.icon(
-                          key: const Key('engine-release-memory'),
-                          style: ButtonStyle.from(
-                            textStyle: telaLabelStyle(context),
-                            minimumSize: const Size(0, 32),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 3,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final actionSize = math
+                          .min(
+                            116.0,
+                            math.min(
+                              constraints.maxWidth - 8,
+                              constraints.maxHeight - 4,
                             ),
-                          ),
-                          onPressed: releaseEnabled
-                              ? () {
-                                  unawaited(controller.freeEngine());
-                                }
-                              : null,
-                          icon: GlyphIcon(
-                            TelaGlyphs.memory,
-                            size: 16,
-                            color: releaseEnabled
-                                ? colors.primary
-                                : colors.onSurface.withValues(alpha: 0.38),
-                          ),
-                          label: Text(tr('释放显存')),
+                          )
+                          .clamp(100.0, 116.0)
+                          .toDouble();
+                      final backdropSize = math
+                          .min(constraints.maxWidth, constraints.maxHeight)
+                          .clamp(120.0, 205.0)
+                          .toDouble();
+                      final toggle = external
+                          ? TelaEngineCheckButton(
+                              key: const Key('engine-check-button'),
+                              busy: engineBusy,
+                              enabled: connected && engine != null,
+                              tooltip: actionTooltip,
+                              size: actionSize,
+                              onPressed: connected && engine != null
+                                  ? () {
+                                      unawaited(controller.startEngine());
+                                    }
+                                  : null,
+                            )
+                          : TelaEngineToggle(
+                              key: const Key('engine-toggle'),
+                              running: running,
+                              busy: engineBusy,
+                              enabled: connected && engine != null,
+                              tooltip: actionTooltip,
+                              onPressed: connected && engine != null
+                                  ? running
+                                        ? () {
+                                            unawaited(controller.stopEngine());
+                                          }
+                                        : () {
+                                            unawaited(controller.startEngine());
+                                          }
+                                  : null,
+                              size: actionSize,
+                            );
+                      return Center(
+                        child: TelaCookieBackdrop(
+                          running: running,
+                          size: backdropSize,
+                          child: toggle,
                         ),
-                      ),
-                    ],
+                      );
+                    },
                   ),
                 ),
               ],
@@ -6187,15 +6942,15 @@ class _PillTag extends StatelessWidget {
     final colors = context.colorScheme;
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: colors.surfaceContainerHighest,
+        color: SurfaceLevel.inset.colorOf(colors),
         shape: AppShape.full,
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
         child: Text(
           label,
           style: telaMetricLabelStyle(context)
-              .copyWith(color: colors.onSurface),
+              .copyWith(fontSize: 11.5, color: colors.onSurfaceVariant),
         ),
       ),
     );
@@ -6217,45 +6972,46 @@ class _EngineStatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
-    final statusColor = switch (phase) {
-      _EnginePhase.running => colors.successContainer,
-      _EnginePhase.failed || _EnginePhase.disconnected => colors.errorContainer,
-      _EnginePhase.starting || _EnginePhase.stopping => colors.primaryContainer,
-      _EnginePhase.stopped => colors.surfaceContainerHighest,
-    };
     final statusInk = switch (phase) {
-      _EnginePhase.running => colors.onSuccessContainer,
-      _EnginePhase.failed ||
-      _EnginePhase.disconnected => colors.onErrorContainer,
-      _EnginePhase.starting ||
-      _EnginePhase.stopping => colors.onPrimaryContainer,
+      _EnginePhase.running => colors.success,
+      _EnginePhase.failed => colors.error,
+      _EnginePhase.disconnected => colors.onSurfaceVariant,
+      _EnginePhase.starting || _EnginePhase.stopping => colors.primary,
       _EnginePhase.stopped => colors.onSurfaceVariant,
     };
+    final statusColor =
+        phase == _EnginePhase.stopped || phase == _EnginePhase.disconnected
+        ? SurfaceLevel.inset.colorOf(colors)
+        : statusInk.withValues(alpha: 0.15);
 
     return DecoratedBox(
       decoration: ShapeDecoration(color: statusColor, shape: AppShape.full),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (spinner)
-              ActivityIndicator(size: 14, color: statusInk)
+              ActivityIndicator(size: 13, color: statusInk)
             else
               Container(
-                width: 8,
-                height: 8,
+                width: 7,
+                height: 7,
                 decoration: BoxDecoration(
                   color: statusInk,
                   shape: BoxShape.circle,
                 ),
               ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             Text(
               label,
-              style: AppTextStyle.footnote
-                  .of(context, emphasized: true)
-                  .copyWith(color: statusInk),
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: statusInk,
+                  ),
             ),
           ],
         ),

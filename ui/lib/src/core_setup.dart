@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import 'core_launch.dart';
 
 import 'tela_localizations.dart';
@@ -64,8 +66,10 @@ class CoreSetupRunner {
       configPath,
       '--mode',
       input.mode,
-      '--tela-exe',
-      input.telaExe,
+      if (input.telaExe.trim().isNotEmpty) ...[
+        '--tela-exe',
+        input.telaExe.trim(),
+      ],
       '--host',
       input.serverHost,
       '--port',
@@ -94,15 +98,29 @@ class CoreSetupRunner {
     required CoreSetupInput input,
     bool force = true,
   }) async {
-    if (!File(input.telaExe).existsSync()) {
-      throw CoreSetupException(
-        tr('Tela 可执行文件不存在：{path}', {'path': input.telaExe}),
-      );
+    final configDir = p.dirname(p.absolute(configPath));
+    final exePath = input.telaExe.trim();
+    if (exePath.isEmpty && input.mode == 'managed') {
+      throw CoreSetupException(tr('请填写 Tela 可执行文件路径'));
     }
-    if (input.mode == 'managed' &&
-        input.modelsDir.trim().isNotEmpty &&
-        !Directory(input.modelsDir).existsSync()) {
-      throw CoreSetupException(tr('模型目录不存在：{path}', {'path': input.modelsDir}));
+    if (exePath.isNotEmpty) {
+      final resolvedExe = p.isAbsolute(exePath)
+          ? exePath
+          : p.join(configDir, exePath);
+      if (!File(resolvedExe).existsSync()) {
+        throw CoreSetupException(
+          tr('Tela 可执行文件不存在：{path}', {'path': resolvedExe}),
+        );
+      }
+    }
+    if (input.mode == 'managed' && input.modelsDir.trim().isNotEmpty) {
+      final rawModels = input.modelsDir.trim();
+      final resolvedModels = p.isAbsolute(rawModels)
+          ? rawModels
+          : p.join(configDir, rawModels);
+      if (!Directory(resolvedModels).existsSync()) {
+        throw CoreSetupException(tr('模型目录不存在：{path}', {'path': resolvedModels}));
+      }
     }
     final args = initArguments(
       spec: spec,

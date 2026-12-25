@@ -1,15 +1,40 @@
 {
   "name": "tela-core",
-  "version": "0.3.0",
-  "private": true,
+  "version": "0.4.0",
   "license": "GPL-3.0-only",
   "type": "module",
-  "description": "Local control plane for the sfumato-ai/tela inference engine.",
+  "description": "Unofficial local control plane, agent CLI and desktop manager for the sfumato-ai/tela inference engine.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gjunyoung/tela-core.git"
+  },
+  "homepage": "https://github.com/gjunyoung/tela-core#readme",
+  "bugs": {
+    "url": "https://github.com/gjunyoung/tela-core/issues"
+  },
+  "keywords": [
+    "tela",
+    "sfumato",
+    "control-plane",
+    "inference",
+    "cli",
+    "windows"
+  ],
+  "files": [
+    "src/"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": false
+  },
   "scripts": {
     "start": "node src/v2/cli.js serve",
     "test": "node --test test/*.test.mjs",
+    "build:guide": "node scripts/build-agent-guide.mjs",
     "build:sidecar": "node scripts/build-sidecar.mjs",
-    "smoke:sidecar": "node scripts/smoke-sidecar.mjs"
+    "build:offline": "node scripts/build-offline-bundle.mjs",
+    "smoke:sidecar": "node scripts/smoke-sidecar.mjs",
+    "prepack": "node scripts/build-agent-guide.mjs"
   },
   "bin": {
     "tela-core": "src/v2/cli.js"

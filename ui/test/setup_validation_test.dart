@@ -3,6 +3,7 @@ import 'dart:ui' show Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tela_core_ui/src/core_launch.dart';
 import 'package:tela_core_ui/src/core_setup_screen.dart';
+import 'package:tela_core_ui/src/tela_detection.dart';
 import 'package:tela_core_ui/src/tela_localizations.dart';
 
 import 'test_locale.dart';
@@ -27,6 +28,7 @@ void main() {
           arguments: ['serve'],
           label: 'test',
         ),
+        environment: const CoreSetupEnvironment.empty(),
         onConfigured: () async {
           configured = true;
           return null;
@@ -60,6 +62,7 @@ void main() {
           arguments: ['serve'],
           label: 'test',
         ),
+        environment: const CoreSetupEnvironment.empty(),
         onConfigured: () async => null,
       ),
     );

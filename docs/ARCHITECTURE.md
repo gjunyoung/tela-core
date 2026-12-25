@@ -224,7 +224,7 @@ Environment overrides:
 - `TELA_CORE_CLI` / `TELA_CORE_NODE` — development Node-based Core CLI
 - `TELA_CORE_NODE` — Node executable override
 
-The UI is Linux/Windows-capable Flutter code, but the current build target is Windows-first. The Windows runner uses a 1280×880 logical initial window with a 1180×820 logical minimum so the fixed dashboard grid fits, and hides the stock caption in favour of the app-drawn FlClash-proportioned title bar; native window commands go through the `tela_core/window` method channel. The same runner exposes GPU and host-memory telemetry on `tela_core/gpu`, loading `nvml.dll` dynamically so the dashboard can show GPU utilisation, VRAM, temperature, power and system RAM without adding a plugin dependency.
+The UI is Linux/Windows-capable Flutter code, but the current build target is Windows-first. The Windows runner uses a 1280×880 logical initial window with a 1180×820 logical minimum so the fixed dashboard grid fits, and hides the stock caption in favour of the app-drawn FlClash-proportioned title bar; native window commands go through the `tela_core/window` method channel. The same runner exposes GPU and host-memory telemetry on `tela_core/gpu`, loading `nvml.dll` dynamically so the dashboard can show GPU utilisation, VRAM, temperature and system RAM without adding a plugin dependency (power draw is sampled by NVML but not shown on the dashboard hardware card).
 
 ### Sidecar packaging
 
@@ -260,7 +260,7 @@ Coverage includes:
 - Tela SSE parsing
 - Flutter Core API client, config connection, first-run config creation, native path-picker widget/channel behavior, app-owned Core process start/restart/stop, data-driven shell, navigation, task/log rendering
 
-Current automated counts: 33 Core tests and 8 Flutter tests. The installed Tela 0.5.26 engine and the Node SEA sidecar have also been smoke-tested.
+Current automated counts: 33 Core tests and 33 Flutter tests. The installed Tela 0.5.26 engine and the Node SEA sidecar have also been smoke-tested.
 
 The native Windows build has been verified with Flutter 3.50.3 and Visual Studio Build Tools 2022 17.14.47 on Windows 11 25H2: the release executable launched the first-run/management UI, started the bundled Core sidecar and a real managed Tela 0.5.26 engine, and stopped both when the window closed.
 

@@ -144,6 +144,22 @@ abstract final class TelaGlyphs {
     GlyphCircle(7.5, 17.6, 2.2, role: GlyphRole.line),
   ]);
 
+  static const download = Glyph([
+    GlyphPolyline([
+      GlyphVertex(12, 3.5),
+      GlyphVertex(12, 15.5),
+    ], role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(6.5, 10.5, 1.6),
+      GlyphVertex(12, 16.2, 1.6),
+      GlyphVertex(17.5, 10.5, 1.6),
+    ], role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(4, 20),
+      GlyphVertex(20, 20),
+    ], role: GlyphRole.line),
+  ]);
+
   static const folder = Glyph([
     GlyphPolyline(
       [

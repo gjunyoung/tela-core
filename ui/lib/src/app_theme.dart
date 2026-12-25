@@ -8,8 +8,11 @@ import 'window_chrome.dart';
 const telaFontFamily = 'MiSans';
 const telaFontFamilyFallback = <String>['Microsoft YaHei UI', 'Segoe UI'];
 
+/// Warm amber-orange accent inspired by FlClash's dashboard palette.
+const telaSeedColor = Color(0xFFE87A2E);
+
 Widget buildTelaApp({required Widget home}) {
-  const seedColor = Color(0xFF007AFF);
+  const seedColor = telaSeedColor;
   final lightScheme = _telaScheme(seedColor, Brightness.light);
   final darkScheme = _telaScheme(seedColor, Brightness.dark);
   return PrismApp(

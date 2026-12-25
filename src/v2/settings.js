@@ -16,13 +16,15 @@ const TELA_FIELDS = new Set([
   'allowLocalPaths',
   'workDir',
   'cacheDir',
+  'outputDir',
+  'portFallback',
   'startupArgs',
   'vramBudget',
   'gpuLimit',
   'startTimeoutMs',
   'healthTimeoutMs',
 ])
-const CORE_FIELDS = new Set(['dataDir'])
+const CORE_FIELDS = new Set(['dataDir', 'inputDir', 'outputDir'])
 
 function isObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -60,7 +62,7 @@ export function publicConfig(config, configPath = null) {
 /// Secret fields are preserved when omitted or explicitly null; sending an
 /// empty tela.apiKey clears that key. All other fields are validated by the
 /// regular schema validator before anything is persisted.
-export function mergeConfigPatch(current, patch) {
+export function mergeConfigPatch(current, patch, options = {}) {
   if (!isObject(patch)) {
     throw new CoreError('invalid_config', 'Config update must be a JSON object')
   }
@@ -91,5 +93,5 @@ export function mergeConfigPatch(current, patch) {
       next[section][key] = fieldValue
     }
   }
-  return validateV2Config(next)
+  return validateV2Config(next, options)
 }

@@ -79,7 +79,11 @@ void main() {
       expect(configJson['schemaVersion'], 2);
       expect(configJson['server']['port'], corePort);
       expect(configJson['tela']['mode'], 'managed');
-      expect(configJson['tela']['exe'], fakeTela.absolute.path);
+      final storedExe = configJson['tela']['exe'] as String;
+      final resolvedStoredExe = File(
+        Directory(directory.path).uri.resolve(storedExe).toFilePath(),
+      ).absolute.path;
+      expect(resolvedStoredExe, fakeTela.absolute.path);
       expect(configJson['server']['token'], isA<String>());
       expect((configJson['server']['token'] as String).isNotEmpty, isTrue);
 
@@ -93,9 +97,52 @@ void main() {
       });
       await manager.start();
       final status = await api.fetchStatus();
-      expect(status.version, '0.3.0');
+      expect(status.version, '0.4.0');
       await manager.stop();
       await expectLater(api.fetchStatus(), throwsA(isA<CoreApiException>()));
     },
   );
+
+  test('CoreSetupRunner portable init keeps relative bundled engine path on disk', () async {
+    final directory = await Directory.systemTemp.createTemp('tela-core-rel-');
+    addTearDown(() => directory.delete(recursive: true));
+    final configPath = '${directory.path}${Platform.pathSeparator}config.json';
+    final bundledExe = File(
+      '${directory.path}${Platform.pathSeparator}engine${Platform.pathSeparator}tela${Platform.pathSeparator}bin${Platform.pathSeparator}tela.exe',
+    );
+    await bundledExe.create(recursive: true);
+    await bundledExe.writeAsString('fake');
+    await Directory('${directory.path}${Platform.pathSeparator}model').create(recursive: true);
+    final corePort = await _freePort();
+    final cli = File('../src/v2/cli.js').absolute;
+    final spec = CoreLaunchSpec(
+      program: _nodeProgram(),
+      arguments: [cli.path, 'serve', '--config', configPath],
+      label: 'test relative setup',
+    );
+
+    await CoreSetupRunner.createConfig(
+      spec: spec,
+      configPath: configPath,
+      input: CoreSetupInput(
+        mode: 'managed',
+        telaExe: 'engine/tela/bin/tela.exe',
+        modelsDir: 'model',
+        telaHost: '127.0.0.1',
+        telaPort: 8765,
+        baseUrl: '',
+        apiKey: '',
+        serverHost: '127.0.0.1',
+        serverPort: corePort,
+      ),
+    );
+
+    final json = jsonDecode(await File(configPath).readAsString()) as Map;
+    expect(json['tela']['exe'], 'engine/tela/bin/tela.exe');
+    expect(json['tela']['modelsDir'], 'model');
+    expect(json['tela']['cacheDir'], 'cache');
+    expect(json['core']['dataDir'], 'core-data');
+    expect(json['core']['inputDir'], 'input');
+    expect(json['core']['outputDir'], 'output');
+  });
 }

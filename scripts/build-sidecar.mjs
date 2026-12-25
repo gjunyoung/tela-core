@@ -29,7 +29,8 @@ function runOrFail(command, args, label) {
   return result
 }
 
-await rm(dist, { recursive: true, force: true })
+await rm(workDir, { recursive: true, force: true })
+await rm(target, { force: true })
 await mkdir(workDir, { recursive: true })
 
 await build({

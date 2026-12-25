@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:tela_core_ui/main.dart';
+import 'package:tela_core_ui/src/tela_sidebar.dart';
 import 'package:tela_core_ui/src/core_api.dart';
 import 'package:tela_core_ui/src/core_controller.dart';
 import 'package:tela_core_ui/src/window_chrome.dart';
@@ -20,10 +21,8 @@ http.Response _json(Object value) => http.Response(
   headers: {'content-type': 'application/json; charset=utf-8'},
 );
 
-Finder _navItem(String label) => find.descendant(
-  of: find.byType(NavigationSidebar),
-  matching: find.text(label),
-);
+Finder _navItem(String label) =>
+    find.descendant(of: find.byType(TelaSidebar), matching: find.text(label));
 
 void main() {
   setUpAll(() => useTestLocale(testChineseLocale));
@@ -55,6 +54,7 @@ void main() {
       'vramBudget': 'auto',
       'gpuLimit': 100,
     };
+    Map<String, dynamic> lastConfigPatch = <String, dynamic>{};
     var currentFeatures = <String, bool>{
       'imageGenerate': true,
       'imageEdit': true,
@@ -256,6 +256,9 @@ void main() {
           }
           return _json({'loras': currentLoras});
         case '/v1/core/config':
+          if (request.method == 'PUT' && request.body.isNotEmpty) {
+            lastConfigPatch = jsonDecode(request.body) as Map<String, dynamic>;
+          }
           return _json({
             'config': {
               'schemaVersion': 2,
@@ -267,7 +270,11 @@ void main() {
                 'cacheDir': 'D:/Tela/cache',
                 'startupArgs': ['--checkpoint', 'h3.safetensors'],
               },
-              'core': {'dataDir': 'D:/Tela/data'},
+              'core': {
+                'dataDir': 'D:/Tela/data',
+                'inputDir': 'D:/Tela/input',
+                'outputDir': 'D:/Tela/output',
+              },
             },
             'secrets': {'serverToken': true, 'telaApiKey': false},
             'configPath': 'C:/tela/config.json',
@@ -331,8 +338,9 @@ void main() {
     expect(find.byKey(const Key('engine-vram-limit')), findsOneWidget);
     expect(find.byKey(const Key('engine-gpu-limit')), findsOneWidget);
     expect(find.text('Tela 版本'), findsOneWidget);
-    expect(find.text('当前运行配置'), findsOneWidget);
-    expect(find.text('视频、图片等任务按各自默认模型自动切换'), findsOneWidget);
+    expect(find.text('模型方案'), findsOneWidget);
+    expect(find.text('本应用托管'), findsOneWidget);
+    expect(find.text('启动只运行引擎，收到请求时自动切换模型'), findsOneWidget);
     expect(
       tester.widget(find.byKey(const Key('engine-vram-limit'))),
       isA<OutlinedButton>(),
@@ -345,7 +353,17 @@ void main() {
       tester.widget(find.byKey(const Key('engine-release-memory'))),
       isA<OutlinedButton>(),
     );
+    expect(find.byKey(const Key('model-guide-banner')), findsNothing);
+    expect(find.byKey(const Key('model-guide-open')), findsOneWidget);
     expect(find.byKey(const Key('ai-guide-button')), findsOneWidget);
+    final modelBtnCenter = tester.getCenter(
+      find.byKey(const Key('model-guide-open')),
+    );
+    final aiBtnCenter = tester.getCenter(
+      find.byKey(const Key('ai-guide-button')),
+    );
+    expect(modelBtnCenter.dx, lessThan(aiBtnCenter.dx));
+    expect((modelBtnCenter.dy - aiBtnCenter.dy).abs(), lessThan(2.0));
     expect(
       tester.getTopLeft(find.text('AI 说明书')).dx,
       lessThan(tester.getTopLeft(find.text('刷新')).dx),
@@ -374,7 +392,8 @@ void main() {
     final copied =
         (clipboardCall!.arguments as Map<Object?, Object?>)['text'] as String;
     expect(copied, contains('http://core.test'));
-    expect(copied, contains('X-Tela-Core-Use'));
+    expect(copied, contains('image edit'));
+    expect(copied, contains('video upscale'));
     expect(find.byKey(const Key('ai-guide-dialog')), findsNothing);
     expect(find.text('AI 说明书已复制'), findsOneWidget);
     expect(
@@ -399,7 +418,7 @@ void main() {
       tester.getSize(find.byType(TelaWindowTitleBar)).height,
       telaTitleBarHeight,
     );
-    expect(tester.getSize(find.byType(NavigationSidebar)).width, 220);
+    expect(tester.getSize(find.byType(TelaSidebar)).width, 220);
     final titleBarButtons = find.descendant(
       of: find.byType(TelaWindowTitleBar),
       matching: find.byType(IconButton),
@@ -415,10 +434,7 @@ void main() {
     );
     expect(pageTitle.style?.fontSize, 24);
     expect(pageTitle.style?.fontFamily, 'MiSans');
-    final defaultsCard = find.ancestor(
-      of: find.text('默认模型'),
-      matching: find.byType(Card),
-    );
+    final defaultsCard = find.byKey(const Key('overview-defaults-card'));
     final recentTasksCard = find.ancestor(
       of: find.text('最近任务'),
       matching: find.byType(Card),
@@ -439,6 +455,8 @@ void main() {
       find.byKey(const Key('feature-switch-video.upscale')),
       findsOneWidget,
     );
+    expect(find.byKey(const Key('overview-defaults-hint')), findsOneWidget);
+    expect(find.text('（开启/关闭对应能力）'), findsOneWidget);
     expect(find.byKey(const Key('feature-switch-render')), findsNothing);
     final imageEditSwitch = find.byKey(const Key('feature-switch-image.edit'));
     expect(imageEditSwitch, findsOneWidget);
@@ -452,15 +470,39 @@ void main() {
     await tester.pumpAndSettle();
     expect(currentFeatures['imageEdit'], isTrue);
 
+    Future<void> setSliderValue(
+      Key sliderKey,
+      double target,
+      double min,
+      double max,
+    ) async {
+      final finder = find.byKey(sliderKey);
+      expect(finder, findsOneWidget);
+      final rect = tester.getRect(finder);
+      const inset = 14.0; // _TelaCircleThumbSliderShape thumbInset
+      final t = (target - min) / (max - min);
+      final dx = rect.left + inset + (rect.width - inset * 2) * t;
+      await tester.tapAt(Offset(dx, rect.center.dy));
+      await tester.pumpAndSettle();
+    }
+
     await tester.tap(find.byKey(const Key('engine-vram-limit')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('6G'));
+    expect(find.byKey(const Key('engine-vram-auto')), findsOneWidget);
+    await setSliderValue(const Key('engine-vram-slider'), 6, 1, 24);
+    final vramClose = find.byKey(const Key('engine-vram-slider-done'));
+    expect(
+      find.descendant(of: vramClose, matching: find.text('关闭')),
+      findsOneWidget,
+    );
+    await tester.tap(vramClose);
     await tester.pumpAndSettle();
     expect(find.text('显存 6G'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('engine-gpu-limit')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('80%'));
+    await setSliderValue(const Key('engine-gpu-slider'), 80, 10, 100);
+    await tester.tap(find.byKey(const Key('engine-gpu-slider-done')));
     await tester.pumpAndSettle();
     expect(find.text('GPU 80%'), findsOneWidget);
     expect(currentResources['vramBudget'], '6gb');
@@ -1192,15 +1234,56 @@ void main() {
     );
     expect(find.text('启动时不加载模型（首次请求时再加载）'), findsOneWidget);
     expect(find.text('允许请求引用本机文件'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).at(3), 'relative-cache');
+    final inputDirText = find.descendant(
+      of: find.byKey(const Key('input-dir-field')),
+      matching: find.byType(TextField),
+    );
+    final outputDirText = find.descendant(
+      of: find.byKey(const Key('output-dir-field')),
+      matching: find.byType(TextField),
+    );
+    expect(inputDirText, findsOneWidget);
+    expect(outputDirText, findsOneWidget);
+    await tester.ensureVisible(inputDirText);
+    await tester.pumpAndSettle();
+    await tester.enterText(inputDirText, 'D:/Agent/Input');
+    await tester.enterText(outputDirText, 'D:/Agent/Output');
+
+    final toggleTemp = find.byKey(const Key('engine-temp-dirs-toggle'));
+    expect(find.byKey(const Key('engine-cache-dir-field')), findsNothing);
+    await tester.ensureVisible(toggleTemp);
+    await tester.pumpAndSettle();
+    await tester.tap(toggleTemp);
+    await tester.pumpAndSettle();
+
+    final cacheText = find.descendant(
+      of: find.byKey(const Key('engine-cache-dir-field')),
+      matching: find.byType(TextField),
+    );
+    final idleText = find.descendant(
+      of: find.byKey(const Key('engine-idle-unload-field')),
+      matching: find.byType(TextField),
+    );
+    await tester.ensureVisible(cacheText);
+    await tester.pumpAndSettle();
+    await tester.enterText(cacheText, 'relative-cache');
     await tester.tap(find.text('保存配置'));
     await tester.pump();
     expect(find.text('缓存目录必须是绝对路径'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).at(3), 'D:/Tela/cache');
-    await tester.enterText(find.byType(TextField).at(4), '');
+    await tester.enterText(cacheText, 'D:/Tela/cache');
+    await tester.enterText(idleText, '');
     await tester.tap(find.text('保存配置'));
     await tester.pump();
     expect(find.text('空闲卸载时间必须是非负整数'), findsOneWidget);
+    await tester.enterText(idleText, '0');
+    await tester.ensureVisible(find.text('保存配置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存配置'));
+    await tester.pumpAndSettle();
+    final savedCore = lastConfigPatch['core'] as Map<String, dynamic>;
+    expect(savedCore['inputDir'], 'D:/Agent/Input');
+    expect(savedCore['outputDir'], 'D:/Agent/Output');
+    expect(find.text('引擎工作目录（临时上传与中间文件，留空默认 cache/work）'), findsOneWidget);
 
     await tester.tap(_navItem('任务'));
     await tester.pumpAndSettle();

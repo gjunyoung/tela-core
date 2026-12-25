@@ -38,21 +38,34 @@ void main() {
     final zh = buildTelaAiGuide(
       english: false,
       baseUrl: 'http://127.0.0.1:17870',
+      cliPrefix: '"D:\\Core\\tela-core.exe"',
+      configPath: 'D:\\cfg\\config.json',
+      inputDir: 'D:\\Core\\input',
+      outputDir: 'D:\\Core\\output',
     );
-    expect(zh, contains('# Tela Core 使用说明（给 AI）'));
+    expect(zh, contains('# Tela Core 命令行指南（CLI 版）'));
     expect(zh, contains('http://127.0.0.1:17870'));
-    expect(zh, contains('X-Tela-Core-Use'));
+    expect(zh, contains('"D:\\Core\\tela-core.exe"'));
+    expect(zh, contains('tela-core image edit'));
+    expect(zh, isNot(contains('"D:\\Core\\tela-core.exe" image edit')));
+    expect(zh, contains('video upscale'));
+    expect(zh, contains('D:\\Core\\input'));
     expect(zh, isNot(contains('{baseUrl}')));
+    expect(zh, isNot(contains('{cli}')));
     expect(zh, isNot(contains('{configPath}')));
+    expect(zh, isNot(contains('tela render')));
 
     final en = buildTelaAiGuide(
       english: true,
       baseUrl: 'http://127.0.0.1:17870',
+      cliPrefix: 'tela-core',
     );
-    expect(en, contains('# Tela Core guide (for AI)'));
+    expect(en, contains('# Tela Core CLI guide (for AI)'));
     expect(en, contains('http://127.0.0.1:17870'));
-    expect(en, contains('X-Tela-Core-Use'));
-    expect(en, isNot(contains('config.json')));
+    expect(en, contains('tela-core video remix'));
+    expect(en, contains('refmod build'));
+    expect(en, isNot(contains('tela render')));
+    expect(en, isNot(contains('{cli}')));
   });
 
   testWidgets('Tela Core follows the system locale', (tester) async {
@@ -69,9 +82,7 @@ void main() {
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Tela version'), findsOneWidget);
     expect(
-      find.text(
-        'Video, image, and other tasks switch to their default models automatically',
-      ),
+      find.text('Starts only the engine; switches models on request'),
       findsOneWidget,
     );
     expect(find.text('Cancel'), findsOneWidget);
@@ -92,7 +103,7 @@ class _LocalizationProbe extends StatelessWidget {
           Text(tr('仪表盘')),
           Text(tr('设置')),
           Text(tr('Tela 版本')),
-          Text(tr('视频、图片等任务按各自默认模型自动切换')),
+          Text(tr('启动只运行引擎，收到请求时自动切换模型')),
           Text(ui?.cancel ?? 'missing Prism locale'),
         ],
       ),

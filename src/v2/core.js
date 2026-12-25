@@ -1,3 +1,8 @@
+import { constants as fsConstants } from 'node:fs'
+import { access, mkdir, writeFile, rm } from 'node:fs/promises'
+import path from 'node:path'
+import { CoreError } from '../errors.js'
+import { isPortableConfigPath } from './portable.js'
 import { EngineManager } from './engine.js'
 import { FeatureStore } from './features.js'
 import { RequestGate } from './gate.js'
@@ -86,6 +91,49 @@ export class TelaCoreV2 {
 
   async start({ port = this.config.server.port, host = this.config.server.host } = {}) {
     if (this.started) throw new Error('TelaCoreV2 is already started')
+    if (this.configPath && isPortableConfigPath(this.configPath)) {
+      const rootDir = path.dirname(path.resolve(this.configPath))
+      const cacheDir = this.config.tela.cacheDir || path.join(rootDir, 'cache')
+      const targetDirs = [
+        this.config.core.dataDir,
+        cacheDir,
+        path.join(cacheDir, 'tmp'),
+        this.config.tela.modelsDir || path.join(rootDir, 'model'),
+        this.config.tela.workDir || path.join(rootDir, 'cache', 'work'),
+        this.config.core.inputDir || path.join(rootDir, 'input'),
+        this.config.core.outputDir || path.join(rootDir, 'output'),
+      ]
+      try {
+        for (const dir of targetDirs) await mkdir(dir, { recursive: true })
+        const defaultModelDir = path.join(rootDir, 'model')
+        const resolvedModelsDir = path.resolve(this.config.tela.modelsDir || defaultModelDir)
+        if (resolvedModelsDir.toLowerCase() === defaultModelDir.toLowerCase()) {
+          for (const sub of ['diffusion_models', 'text_encoders', 'vae', 'upscale_models', 'loras']) {
+            await mkdir(path.join(defaultModelDir, sub), { recursive: true })
+          }
+        }
+        await access(rootDir, fsConstants.W_OK)
+        const probe = path.join(rootDir, `.write-probe-${process.pid}`)
+        await writeFile(probe, 'ok', 'utf8')
+        await rm(probe, { force: true })
+      } catch (error) {
+        throw new CoreError(
+          'portable_dir_not_writable',
+          `Tela Core folder is not writable: ${rootDir}. Move the whole Tela Core folder out of protected directories (such as Program Files) to a writable folder such as D:\\TelaCore and start again.`,
+          { status: 500, cause: error },
+        )
+      }
+    } else {
+      // Non-portable (legacy) installs also keep engine temp work and default
+      // agent input/output folders inside the Tela Core folder. Best-effort so a
+      // temporarily unavailable custom directory never blocks Core startup.
+      for (const dir of [this.config.tela.workDir, this.config.core.inputDir, this.config.core.outputDir]) {
+        if (!dir) continue
+        await mkdir(dir, { recursive: true }).catch((error) => {
+          this.logger.warn(`[core] could not create folder ${dir}: ${error.message}`)
+        })
+      }
+    }
     await this.tasks.init()
     await this.profiles.init()
     await this.features.init()

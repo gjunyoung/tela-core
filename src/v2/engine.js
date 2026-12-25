@@ -7,7 +7,9 @@ import { TelaClient, isTelaHealth } from '../tela-client.js'
 import { assertTelaVersionSupported, probeTelaVersion } from '../tela-version.js'
 import { resourceStartupArgs, stripResourceFlags } from './config.js'
 import { createRuntimeSpec } from './runtime.js'
-import { telaCacheEnv } from './tela-cache.js'
+import { resolveModelFileReferences } from './model-assets.js'
+import { telaChildEnv } from './tela-cache.js'
+import { bundledTelaExePath, resolvePortableRootDir } from './portable.js'
 
 const LOG_LIMIT = 300
 const START_POLL_MS = 100
@@ -47,6 +49,20 @@ export function isPortOpen(host, port, timeoutMs = 800) {
   })
 }
 
+export function findFreePort(host, preferredStart = 0) {
+  const bindHost = connectHost(host)
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.once('error', reject)
+    server.listen(preferredStart, bindHost, () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address ? address.port : 0
+      server.close(() => (port ? resolve(port) : reject(new Error('Could not find a free port'))))
+    })
+  })
+}
+
 export class EngineManager {
   constructor({
     config,
@@ -54,12 +70,16 @@ export class EngineManager {
     fetchImpl = globalThis.fetch,
     spawnImpl = nodeSpawn,
     versionProbe = probeTelaVersion,
+    healthProbeRetries = 3,
+    healthRetryDelayMs = 1800,
   }) {
     this.config = config
     this.logger = logger
     this.fetchImpl = fetchImpl
     this.spawnImpl = spawnImpl
     this.versionProbe = versionProbe
+    this.healthProbeRetries = Math.max(1, Number(healthProbeRetries) || 3)
+    this.healthRetryDelayMs = Math.max(0, Number(healthRetryDelayMs) || 0)
     this.mode = config.tela.mode
     this.status = this.mode === 'external' ? 'external' : 'stopped'
     this.child = null
@@ -69,6 +89,9 @@ export class EngineManager {
     this.logs = []
     this.lastError = null
     this.stopping = false
+    this.activePort = config.tela.port ?? null
+    this.portFallbackInfo = null
+    this.portConflict = null
     this.defaultRuntime = createRuntimeSpec({ startupArgs: config.tela.startupArgs || [] })
     this.activeRuntime = null
     if (this.mode === 'external') {
@@ -92,18 +115,18 @@ export class EngineManager {
   }
 
   _managedBaseUrl() {
-    return `http://${connectHost(this.config.tela.host)}:${this.config.tela.port}`
+    return `http://${connectHost(this.config.tela.host)}:${this.activePort || this.config.tela.port}`
   }
 
   _serveArgs(runtime = this.activeRuntime || this.defaultRuntime) {
     const { tela } = this.config
-    const args = ['serve', '--listen', `${tela.host}:${tela.port}`]
+    const args = ['serve', '--listen', `${tela.host}:${this.activePort || tela.port}`]
     if (tela.modelsDir) args.push('--models', tela.modelsDir)
     if (tela.startFree) args.push('--start-free')
     if (tela.idleUnloadSeconds > 0) args.push('--idle-unload-seconds', String(tela.idleUnloadSeconds))
     if (tela.allowLocalPaths) args.push('--allow-local-paths')
     if (tela.workDir) args.push('--work-dir', tela.workDir)
-    args.push(...stripResourceFlags(runtime.startupArgs))
+    args.push(...resolveModelFileReferences(stripResourceFlags(runtime.startupArgs), tela.modelsDir))
     args.push(...resourceStartupArgs(tela))
     return args
   }
@@ -188,12 +211,27 @@ export class EngineManager {
       })
     }
     assertTelaVersionSupported(reportedVersion)
+    this.activePort = tela.port
     if (await isPortOpen(tela.host, tela.port)) {
-      throw new CoreError(
-        'engine_port_in_use',
-        `Tela engine port ${tela.host}:${tela.port} is already in use. Stop the existing Tela engine or use tela.mode="external".`,
-        { status: 409 },
-      )
+      if (tela.portFallback === 'pick-free') {
+        const freePort = await findFreePort(tela.host)
+        this.activePort = freePort
+        this.portFallbackInfo = { configuredPort: tela.port, usedPort: freePort }
+        this.portConflict = null
+        this._log('warn', `port ${tela.port} is in use; falling back to free port ${freePort}`)
+      } else {
+        this.portConflict = { host: connectHost(tela.host), port: tela.port }
+        const error = new CoreError(
+          'engine_port_in_use',
+          `Tela engine port ${tela.host}:${tela.port} is already in use. Start on a free port (tela.portFallback="pick-free") or connect to the existing service (tela.mode="external").`,
+          { status: 409, details: { host: connectHost(tela.host), port: tela.port } },
+        )
+        this.lastError = error.message
+        throw error
+      }
+    } else {
+      this.portFallbackInfo = null
+      this.portConflict = null
     }
 
     const apiKey = tela.apiKey || crypto.randomBytes(24).toString('base64url')
@@ -209,7 +247,7 @@ export class EngineManager {
     this.status = 'starting'
     this._log('info', `starting Tela serve: ${args.join(' ')}`)
     const child = this.spawnImpl(tela.exe, args, {
-      env: { ...process.env, ...telaCacheEnv(tela), TELA_API_KEY: apiKey },
+      env: { ...process.env, ...telaChildEnv(tela), TELA_API_KEY: apiKey },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -219,6 +257,8 @@ export class EngineManager {
       const health = await this._waitForHealth(client, child)
       this.status = 'ready'
       this.activeRuntime = runtime
+      this.portConflict = null
+      this.lastError = null
       this._log('info', `engine ready (${health.version || 'unknown version'})`)
       return { client, health }
     } catch (error) {
@@ -254,6 +294,26 @@ export class EngineManager {
     return this._isLive()
       && Boolean(this.activeRuntime)
       && this.activeRuntime.key === desired.key
+  }
+
+  /// A running Tela engine can stop answering /health for a few seconds while it
+  /// compiles CUDA graphs or loads weights. Never restart it on a single timeout:
+  /// require consecutive failures separated by healthRetryDelayMs.
+  async _probeManagedReachable(client, retries = this.healthProbeRetries) {
+    for (let attempt = 1; attempt <= retries; attempt += 1) {
+      if (this.child && !this._isLive()) return false
+      try {
+        const health = await client.health({ timeoutMs: this.config.tela.healthTimeoutMs })
+        if (isTelaHealth(health)) return true
+      } catch {
+        // counted as a failed probe below
+      }
+      if (attempt < retries && this.healthRetryDelayMs > 0) {
+        this._log('debug', `Tela health check failed (${attempt}/${retries}); retrying in ${this.healthRetryDelayMs}ms`)
+        await delay(this.healthRetryDelayMs)
+      }
+    }
+    return false
   }
 
   async ensure(runtime = null) {
@@ -294,17 +354,12 @@ export class EngineManager {
           },
         )
       }
-      try {
-        const health = await this.client.health({ timeoutMs: this.config.tela.healthTimeoutMs })
-        if (isTelaHealth(health)) {
-          this.status = 'ready'
-          this.activeRuntime = desired
-          return this.client
-        }
-      } catch {
-        // fall through and restart
+      if (await this._probeManagedReachable(this.client)) {
+        this.status = 'ready'
+        this.activeRuntime = desired
+        return this.client
       }
-      this._log('warn', 'tracked Tela engine is not reachable; restarting it')
+      this._log('warn', `tracked Tela engine is not reachable after ${this.healthProbeRetries} consecutive health checks; restarting it`)
       await this._stopChild()
     } else if (live) {
       this._log('warn', 'tracked Tela engine has no active runtime; restarting it')
@@ -327,25 +382,15 @@ export class EngineManager {
     const live = this._isLive()
     if (live && this.client) {
       if (this.activeRuntime && this.activeRuntime.key === desired.key) {
-        try {
-          const health = await this.client.health({ timeoutMs: this.config.tela.healthTimeoutMs })
-          if (isTelaHealth(health)) {
-            this.status = 'ready'
-            this.activeRuntime = desired
-            return this.client
-          }
-        } catch {
-          // fall through and restart
+        if (await this._probeManagedReachable(this.client)) {
+          this.status = 'ready'
+          this.activeRuntime = desired
+          return this.client
         }
+        this._log('warn', `tracked Tela engine failed ${this.healthProbeRetries} consecutive health checks before activateRuntime; restarting it`)
         await this._stopChild()
       } else {
-        let reachable = false
-        try {
-          const health = await this.client.health({ timeoutMs: this.config.tela.healthTimeoutMs })
-          reachable = isTelaHealth(health)
-        } catch {
-          reachable = false
-        }
+        const reachable = await this._probeManagedReachable(this.client)
         if (reachable) await this._waitForServeIdle(this.client)
         await this._stopChild()
       }
@@ -397,6 +442,9 @@ export class EngineManager {
     this.status = this.mode === 'external' ? 'external' : 'stopped'
     this.activeRuntime = null
     this.stopping = false
+    this.activePort = this.config.tela.port ?? null
+    this.portFallbackInfo = null
+    this.portConflict = null
   }
 
   async health() {
@@ -450,9 +498,16 @@ export class EngineManager {
   }
 
   statusSnapshot() {
+    const bundledCandidate = bundledTelaExePath(resolvePortableRootDir())
     return {
       mode: this.mode,
       status: this.status,
+      ...(this.mode === 'managed' && (this.activePort || this.config.tela.port)
+        ? { port: this.activePort || this.config.tela.port, configuredPort: this.config.tela.port }
+        : {}),
+      ...(this.portFallbackInfo ? { portFallback: this.portFallbackInfo } : {}),
+      ...(this.portConflict ? { portConflict: this.portConflict } : {}),
+      ...(bundledCandidate && existsSync(bundledCandidate) ? { bundledExe: bundledCandidate } : {}),
       ...(this.config.tela.exe ? { exe: this.config.tela.exe } : {}),
       ...(this.config.tela.baseUrl ? { baseUrl: this.config.tela.baseUrl } : {}),
       args: [...this.startArgs],

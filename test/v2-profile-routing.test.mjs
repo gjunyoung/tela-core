@@ -167,7 +167,7 @@ test('v2 profile routes switch the managed engine between use, named and inline 
   assert.equal((await badInline.json()).error.code, 'invalid_runtime')
   assert.equal(launches.length, 3)
 
-  await api('/v1/core/defaults', { method: 'PUT', body: { defaults: {} } })
+  await api('/v1/core/defaults', { method: 'PUT', body: { defaults: {}, replace: true } })
   const unconfigured = await generate()
   assert.equal(unconfigured.status, 409)
   assert.equal((await unconfigured.json()).error.code, 'profile_not_configured')

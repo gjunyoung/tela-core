@@ -129,11 +129,42 @@ test('v2 CLI status/models/task/api talk to the official-compatible Core', async
   const models = await runCli(['models', '--config', configPath])
   assert.deepEqual(JSON.parse(models.stdout), { object: 'list', data: [] })
 
-  const task = await runCli(['task', '--config', configPath, 'render', '--', '--prompt', 'cli task'], { cwd: root })
+  const createdProfile = await fetch(`${core.url}/v1/core/profiles`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer core-token', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'cli-render', name: 'CLI render', uses: ['render'], startupArgs: [] }),
+  })
+  assert.equal(createdProfile.status, 201)
+  const task = await runCli(
+    ['task', '--config', configPath, '--profile', 'cli-render', 'render', '--', '--prompt', 'cli task'],
+    { cwd: root },
+  )
   const taskBody = JSON.parse(task.stdout)
   assert.equal(taskBody.status, 'succeeded', JSON.stringify(taskBody.error))
   assert.equal(taskBody.exitCode, 0)
   assert.match(taskBody.stdout, /fake tela render ok --prompt cli task/)
+
+  // Bare render without --profile is rejected with unified Chinese task error format and exit code 2.
+  let bareErr = null
+  try {
+    await runCli(['task', '--config', configPath, 'render', '--', '--prompt', 'no profile'], { cwd: root })
+  } catch (error) {
+    bareErr = error
+  }
+  assert.ok(bareErr, 'bare task render should exit non-zero')
+  assert.equal(bareErr.code, 2)
+  assert.match(bareErr.stderr, /错误 \[render_profile_required\]/)
+  assert.match(bareErr.stderr, /下一步：/)
+
+  let bareJsonErr = null
+  try {
+    await runCli(['task', '--json', '--config', configPath, 'render', '--', '--prompt', 'no profile'], { cwd: root })
+  } catch (error) {
+    bareJsonErr = error
+  }
+  assert.ok(bareJsonErr)
+  assert.equal(bareJsonErr.code, 2)
+  assert.equal(JSON.parse(bareJsonErr.stdout).code, 'render_profile_required')
 
   const imagePath = path.join(root, 'edit.png')
   await writeFile(imagePath, PNG_1X1)

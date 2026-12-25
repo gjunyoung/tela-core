@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/prism_ui.dart';
 import 'package:tela_core_ui/src/app_theme.dart';
 import 'package:tela_core_ui/src/core_api.dart';
 import 'package:tela_core_ui/src/engine_toggle.dart';
@@ -112,7 +111,7 @@ void main() {
     expect(find.text('等待'), findsOneWidget);
     expect(find.text('模型'), findsOneWidget);
     expect(find.text('已加载'), findsOneWidget);
-    expect(find.byType(LineChart), findsNWidgets(3));
+    expect(find.byType(TelaTelemetryChart), findsNWidgets(3));
     expect(find.text('NVML'), findsNothing);
     expect(find.text('TELA'), findsNothing);
   });

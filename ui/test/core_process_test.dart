@@ -79,7 +79,7 @@ void main() {
       await manager.start();
       expect(manager.isRunning, isTrue);
       final status = await api.fetchStatus();
-      expect(status.version, '0.3.0');
+      expect(status.version, '0.4.0');
 
       await manager.stop();
       expect(manager.isRunning, isFalse);
@@ -132,13 +132,13 @@ void main() {
       await runtime.start();
       expect(runtime.ownsCore, isTrue);
       expect(runtime.controller.error, isNull);
-      expect(runtime.controller.status?.version, '0.3.0');
+      expect(runtime.controller.status?.version, '0.4.0');
       expect(runtime.controller.profiles?.profiles, isEmpty);
       expect(runtime.controller.profiles?.defaults, isEmpty);
 
       await runtime.restart();
       expect(runtime.controller.error, isNull);
-      expect(runtime.controller.status?.version, '0.3.0');
+      expect(runtime.controller.status?.version, '0.4.0');
 
       await runtime.stop();
       await expectLater(

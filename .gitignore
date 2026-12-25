@@ -5,3 +5,11 @@ coverage/
 *.tgz
 .env
 .env.*
+/input/
+/output/
+/config.json
+/data/
+/core-data/
+/cache/
+/model/
+/build/

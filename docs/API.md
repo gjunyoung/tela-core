@@ -154,6 +154,8 @@ Returns Core version and current engine state. This endpoint does **not** start 
 
 `engine.profile` is `null` when no runtime has been activated (or in external mode). A one-off runtime has `id: null` and `inline: true`.
 
+Managed snapshots also include `port` (actual bound port) and `configuredPort`. If port fallback is active, `portFallback` is `{ "configuredPort": 8765, "usedPort": <free> }`; on an unresolved port conflict (`tela.portFallback: "error"`), `portConflict` is `{ "host": "127.0.0.1", "port": 8765 }`. When a bundled engine is present on disk, `bundledExe` gives its absolute path.
+
 ### `GET /v1/core/config`
 
 Returns the persisted configuration view when a config file is available, otherwise the effective startup config:
@@ -187,7 +189,10 @@ Partial update. The body may contain any of `schemaVersion`, `server`, `tela`, `
 - `server.token` and `tela.apiKey` are preserved when omitted or sent as `null`; an empty `tela.apiKey` clears it.
 - `schemaVersion` cannot be changed through this API.
 - All other fields use the regular schemaVersion 2 validation, including protected lifecycle flags and `startupArgs`.
-- `tela.cacheDir` selects the cache root for Core-spawned Tela processes. Tela Core injects it as `TELA_CACHE` and injects `<cacheDir>/spill` as `TELA_SPILL_DIR`. If it is omitted or empty, Core uses `<Tela install dir>/cache`.
+- `tela.cacheDir` selects the cache root for Core-spawned Tela processes. Tela Core injects it as `TELA_CACHE` and injects `<cacheDir>/spill` as `TELA_SPILL_DIR`. If it is omitted or empty in a legacy config, Core uses `<Tela install dir>/cache`. The full child environment envelope (`telaChildEnv`) also sets `TMP`/`TEMP` to `<cacheDir>/tmp`, `HF_HOME`/`HF_HUB_CACHE` to `<cacheDir>/hf`, `XDG_CACHE_HOME` to `<cacheDir>/xdg`, and `TELA_MODELS`, `TELA_WORK_DIR` and `TELA_OUTPUT_DIR` when `tela.modelsDir`, `tela.workDir` and `tela.outputDir` are non-empty — applied identically to `tela serve` and CLI tasks (`render`, `pull`, `refmod`, `quantize`, `doctor`).
+- `tela.portFallback` (`'error' | 'pick-free'`): managed startup port conflict policy. Default is `'pick-free'` for portable configs and `'error'` otherwise.
+- **Portable configs and relative paths**: config lookup order is `--config`/`TELACORE_CONFIG` → `<portableRoot>/config.json` (if present) → legacy `%USERPROFILE%\.tela\core\config.json` (if present, keeping legacy defaults so existing installs are untouched) → `<portableRoot>/config.json` (created on fresh init). A config file outside the legacy directory is portable: relative paths in `tela.exe`, `tela.modelsDir`, `tela.workDir`, `tela.cacheDir`, `tela.outputDir`, `core.dataDir`, `core.inputDir`, `core.outputDir` resolve against the directory containing `config.json` (API responses expose resolved absolute paths), and writes persist paths inside that directory back to relative forward-slash strings on disk (paths outside stay absolute). Portable defaults when omitted/empty: `core-data` (`core.dataDir`), `cache` (`tela.cacheDir`), `cache/work` (`tela.workDir`, also the non-portable default inside the package root), `model` (`tela.modelsDir`), `output` (`tela.outputDir`), `input` (`core.inputDir`, agent input lookup) and `output` (`core.outputDir`, default agent save folder; non-portable defaults use `<packageRoot>` rather than the legacy config folder). `external` mode also accepts `modelsDir`/`workDir`/`cacheDir`/`outputDir` for CLI tasks and does not require local `tela.exe` (CLI tasks need `tela.exe` to run).
+- On portable startup Core creates `input/`, `output/`, `core-data/`, `cache/` and the default `model/` subfolders and checks write permission on the package root; non-writable roots (e.g. `Program Files`) fail with `portable_dir_not_writable`.
 - On success the config file is written and the response has the same shape as `GET /v1/core/config`.
 - `restartRequired` is true when the saved config differs from the running config. Changes to server/engine settings take effect after Core restarts.
 - Instances started without a config file return `503 config_unavailable` for updates.
@@ -260,9 +265,9 @@ Profile IDs must start with a letter or digit and use letters, digits, `.`, `_` 
 | `PUT /v1/core/profiles/{id}` | Updates name/description/uses/startupArgs; body id must match if supplied |
 | `DELETE /v1/core/profiles/{id}` | Deletes an unused profile; returns `{deleted: {id}}` |
 | `GET /v1/core/defaults` | Returns `{defaults}` |
-| `PUT /v1/core/defaults` | Replaces the defaults map; body is `{ "defaults": { "image.generate": "h3-image", ... } }` |
+| `PUT /v1/core/defaults` | Merges entries into the defaults map by default; body `{ "defaults": { "image.generate": "h3-image", ... }, "replace": false }`. Pass `"replace": true` to replace the entire map instead. |
 
-Deleting a profile still referenced by defaults, or removing a use that it currently serves, returns `409 profile_in_use`. Deleting the last profile is allowed once no use currently maps to it. A default must reference a profile that declares that use. Invalid or unknown use defaults return `400`; putting a use with a profile that does not declare it returns `400 profile_use_mismatch`. Null/omitted entries in `PUT /v1/core/defaults` clear that use's current profile.
+Deleting a profile still referenced by defaults, or removing a use that it currently serves, returns `409 profile_in_use`. Deleting the last profile is allowed once no use currently maps to it. A default must reference a profile that declares that use. Invalid or unknown use defaults return `400`; putting a use with a profile that does not declare it returns `400 profile_use_mismatch`. A `null` or `""` value for a use in `PUT /v1/core/defaults` clears that use's current binding while leaving other bindings untouched; uses omitted from the body are left unchanged (unless `replace` is `true`).
 
 Core starts with an empty profile registry and does not pre-create a model profile. Without a current profile for a use, request routing returns `409 profile_not_configured`; the managed Tela engine can still be started with no profile using Core's `tela.startupArgs` and `tela.startFree` settings.
 
@@ -333,12 +338,30 @@ Only `render` accepts profile defaults and per-task runtime configuration, becau
 
 Rules:
 
-- If neither `profileId` nor `runtime` is present, Core uses the current profile for the `render` use when one is selected.
-- `profileId: "name"` uses a named profile.
+- An explicit model stack is required: either non-empty `profileId` or non-null `runtime` must be present in the payload. Omitting both, passing `profileId: null`, or passing `runtime: null` returns `400 render_profile_required` — Core never falls back silently to `defaults.render` or bare engine defaults.
+- `profileId: "id"` uses a named saved profile. Ordinary `render` tasks are gated by the `render` feature switch (`403 feature_disabled` when off).
 - `runtime: { "startupArgs": [...] }` uses a one-off configuration and is not saved.
 - Supplying both non-null fields returns `400 invalid_task`.
-- `profileId: null` or `runtime: null` explicitly bypasses the current render profile.
-- For all other commands, non-null `profileId` or `runtime` returns `400 invalid_task`.
+- For all other commands without `use`, non-null `profileId` or `runtime` returns `400 invalid_task`.
+
+#### video.upscale semantic task channel
+
+Video upscaling runs through the CLI task queue under its own use and feature gate, so agents never have to construct or name a bare `render` profile selection. Set `use: "video.upscale"` in the `POST /v1/tasks` body:
+
+```json
+{
+  "command": "render",
+  "use": "video.upscale",
+  "args": ["-i", "D:/clips/in.mp4", "-o", "D:/out/clip_2x.mp4"]
+}
+```
+
+Rules:
+
+- `command` must be `"render"` (it is the internal official runner) and `use` must be `"video.upscale"`; any other non-empty `use` returns `400 invalid_task`.
+- Feature gate: checks the `videoUpscale` switch only (`allowsUse('video.upscale')`), **independent of the `render` switch**.
+- Profile resolution: omitted `profileId` resolves `defaults["video.upscale"]` (returns `409 profile_not_configured` if unset); an explicit `profileId` must declare `"video.upscale"` in its `uses` (`409 profile_use_mismatch` otherwise). `runtime` is not accepted here (`400 invalid_task`).
+- Profile `startupArgs` and `loras` merge with client `args` using the same override rules as `render` below, plus the global VRAM/GPU resource flags. Before running, Core drains the serve queue and calls `/free` (the resident serve process is parked/unloaded, not killed, and HTTP requests wait on the exclusive gate).
 
 Core merges profile startup arguments with the client `args`:
 
@@ -415,11 +438,17 @@ An initial snapshot is sent, then one event per state change; the stream ends af
 | `tela-core init` | writes local v2 config |
 | `tela-core serve` | starts Core HTTP server |
 | `tela-core doctor` | local config/Tela/port/health checks |
-| `tela-core status` | `GET /v1/core/status` |
+| `tela-core status` | `GET /v1/core/status` (JSON); `status --pretty` adds a use/switch/default-profile summary from status + profiles + features |
 | `tela-core models` | `GET /v1/models` |
+| `tela-core guide [--lang zh\|en]` | prints the embedded AI guide with `{cli}`, `{baseUrl}`, `{configPath}`, `{inputDir}`, `{outputDir}` filled for the current invocation |
+| `tela-core image gen\|edit …` | semantic image commands; resolve profile via `X-Tela-Core-Profile` (optional `--profile`) or default binding, send JSON with `data:` URIs, download to `--out` or `<Core>/output` |
+| `tela-core video text\|frame\|ref\|remake\|shots\|upscale …` | semantic video commands (`X-Tela-Core-Use` added automatically; `upscale` submits `{command:"render", use:"video.upscale"}`); waits by default and downloads MP4 to `--out` or `<Core>/output` |
+| `tela-core video remix\|wait\|status\|preview\|list …` | `/v1/videos/*` lifecycle helpers (`remix` posts `/v1/videos/{id}/remix`) |
+| `tela-core refmod build\|list …` | `POST /v1/tasks` `command: "refmod"` (waits and verifies via `GET /v1/refmods`) and `GET /v1/refmods` |
+| `tela-core task wait <id>` | polls `GET /v1/tasks/{id}` to completion and reports the `-o` output file |
 | `tela-core engine …` | `/v1/core/engine/*` start/stop/free/status |
 | `tela-core api METHOD PATH …` | any official/Core HTTP path, including profiles, defaults, config and logs; `--use <use>` adds `X-Tela-Core-Use` |
-| `tela-core task …` | `POST /v1/tasks` and polling |
+| `tela-core task [--profile <id>] …` | `POST /v1/tasks` and polling (`render` requires `--profile` or use `api` with `runtime`) |
 | `tela-core tasks` | `GET /v1/tasks` |
 | `tela-core task-status <id>` | `GET /v1/tasks/{id}` |
 | `tela-core task-cancel <id>` | `POST /v1/tasks/{id}/cancel` |

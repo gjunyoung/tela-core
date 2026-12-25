@@ -72,6 +72,20 @@ class CoreController extends ChangeNotifier {
     engineLogs = results[5] as List<String>;
     modelAssets = results[6] as CoreModelAssets;
     features = results[7] as CoreFeatures;
+    if (_engineTelemetryExpected(status!.engine)) {
+      telaHealth = await _optional(api.fetchTelaHealth());
+      telaMetrics = telaHealth != null
+          ? await _optional(api.fetchTelaMetrics())
+          : null;
+    } else {
+      telaHealth = null;
+      telaMetrics = null;
+    }
+  }
+
+  static bool _engineTelemetryExpected(CoreEngineStatus engine) {
+    if (engine.status == 'ready') return true;
+    return engine.mode == 'external' && engine.status == 'external';
   }
 
   Future<CoreModelAssets?> refreshModelAssets() async {
@@ -99,7 +113,7 @@ class CoreController extends ChangeNotifier {
       final nextTasks = results[1] as List<CoreTask>;
       TelaHealth? health;
       TelaMetrics? metrics;
-      if (nextStatus.engine.status == 'ready') {
+      if (_engineTelemetryExpected(nextStatus.engine)) {
         final telemetry = await Future.wait<Object?>([
           _optional(api.fetchTelaHealth()),
           _optional(api.fetchTelaMetrics()),

@@ -5,6 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { CoreError } from '../errors.js'
 import { defaultTelaCacheDir } from './tela-cache.js'
+import { defaultConfigPath, isPortableConfigPath, resolvePortableRootDir } from './portable.js'
+
+export { defaultConfigPath } from './portable.js'
 
 export const CONFIG_SCHEMA_VERSION = 2
 export const DEFAULT_SERVER_PORT = 17870
@@ -26,11 +29,6 @@ const RESERVED_SERVE_FLAGS = new Set([
   '--allow-local-paths',
   '--work-dir',
 ])
-
-export function defaultConfigPath() {
-  if (process.env.TELACORE_CONFIG) return path.resolve(process.env.TELACORE_CONFIG)
-  return path.join(os.homedir(), '.tela', 'core', 'config.json')
-}
 
 export function randomToken() {
   return crypto.randomBytes(32).toString('base64url')
@@ -69,8 +67,20 @@ function requireBoolean(value, field) {
   return value
 }
 
-function resolvePath(value, field) {
-  return path.resolve(requireString(value, field))
+function resolvePath(value, field, baseDir = process.cwd()) {
+  return path.resolve(baseDir, requireString(value, field))
+}
+
+function isInsideDir(baseDir, targetPath) {
+  if (!targetPath || typeof targetPath !== 'string') return false
+  const relative = path.relative(baseDir, targetPath)
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
+}
+
+function toDiskRelative(value, baseDir) {
+  if (!value || !isInsideDir(baseDir, value)) return value
+  const relative = path.relative(baseDir, value)
+  return relative === '' ? '.' : relative.split(path.sep).join('/')
 }
 
 export function normalizeStartupArgs(value, field = 'tela.startupArgs') {
@@ -223,7 +233,7 @@ function normalizeBaseUrl(value, field) {
   return raw.replace(/\/+$/, '')
 }
 
-export function validateV2Config(input) {
+export function validateV2Config(input, options = {}) {
   if (!isObject(input)) {
     throw new CoreError('invalid_config', 'Config must be a JSON object')
   }
@@ -251,6 +261,25 @@ export function validateV2Config(input) {
       : requireInteger(input.server.maxBodyBytes, 'server.maxBodyBytes', { min: 1024, max: 4 * 1024 * 1024 * 1024 }),
   }
 
+  const configPath = options.configPath ? path.resolve(options.configPath) : null
+  const baseDir = options.baseDir
+    || (configPath ? path.dirname(configPath) : process.cwd())
+  const portable = options.portable !== undefined
+    ? Boolean(options.portable)
+    : (configPath ? isPortableConfigPath(configPath) : false)
+  const rootDir = options.rootDir
+    || (configPath ? path.dirname(configPath) : baseDir)
+  // Engine work files and default agent input/output folders always live inside
+  // the Tela Core program/package folder, never in the C-drive user profile
+  // (legacy config.json lives under ~/.tela/core, so do not use rootDir there).
+  const packageRoot = options.packageRoot
+    ? path.resolve(options.packageRoot)
+    : (portable ? rootDir : resolvePortableRootDir())
+  const ioRoot = portable ? rootDir : packageRoot
+  const defaultDataDir = portable
+    ? path.join(rootDir, 'core-data')
+    : path.join(os.homedir(), '.tela', 'core', 'data')
+
   const telaInput = input.tela
   const mode = optionalString(telaInput.mode, 'tela.mode') || 'managed'
   if (mode !== 'managed' && mode !== 'external') {
@@ -274,18 +303,32 @@ export function validateV2Config(input) {
     ? 2500
     : requireInteger(telaInput.healthTimeoutMs, 'tela.healthTimeoutMs', { min: 100, max: 60000 })
 
+  const portFallbackInput = telaInput.portFallback === undefined
+    ? (portable ? 'pick-free' : 'error')
+    : optionalString(telaInput.portFallback, 'tela.portFallback') || 'error'
+  if (!['error', 'pick-free'].includes(portFallbackInput)) {
+    throw new CoreError('invalid_config', 'Config field "tela.portFallback" must be "error" or "pick-free"')
+  }
+  const modelsDir = telaInput.modelsDir
+    ? resolvePath(telaInput.modelsDir, 'tela.modelsDir', baseDir)
+    : (portable ? path.join(rootDir, 'model') : '')
+  const workDir = telaInput.workDir
+    ? resolvePath(telaInput.workDir, 'tela.workDir', baseDir)
+    : path.join(ioRoot, 'cache', 'work')
+  const outputDir = telaInput.outputDir
+    ? resolvePath(telaInput.outputDir, 'tela.outputDir', baseDir)
+    : (portable ? path.join(rootDir, 'output') : '')
+
   let tela
   if (mode === 'managed') {
-    const exe = resolvePath(telaInput.exe, 'tela.exe')
+    const exe = resolvePath(telaInput.exe, 'tela.exe', baseDir)
     const host = optionalString(telaInput.host, 'tela.host') || DEFAULT_HOST
     const port = telaInput.port === undefined
       ? DEFAULT_TELA_PORT
       : requireInteger(telaInput.port, 'tela.port', { min: 1, max: 65535 })
-    const modelsDir = telaInput.modelsDir ? resolvePath(telaInput.modelsDir, 'tela.modelsDir') : ''
-    const workDir = telaInput.workDir ? resolvePath(telaInput.workDir, 'tela.workDir') : ''
     const cacheDir = telaInput.cacheDir
-      ? resolvePath(telaInput.cacheDir, 'tela.cacheDir')
-      : defaultTelaCacheDir(exe)
+      ? resolvePath(telaInput.cacheDir, 'tela.cacheDir', baseDir)
+      : (portable ? path.join(rootDir, 'cache') : defaultTelaCacheDir(exe))
     tela = {
       mode,
       exe,
@@ -305,11 +348,16 @@ export function validateV2Config(input) {
       startupArgs,
       vramBudget,
       gpuLimit,
+      portFallback: portFallbackInput,
       startTimeoutMs,
       healthTimeoutMs,
+      ...(outputDir ? { outputDir } : {}),
     }
   } else {
-    const exe = telaInput.exe ? resolvePath(telaInput.exe, 'tela.exe') : ''
+    const exe = telaInput.exe ? resolvePath(telaInput.exe, 'tela.exe', baseDir) : ''
+    const cacheDir = telaInput.cacheDir
+      ? resolvePath(telaInput.cacheDir, 'tela.cacheDir', baseDir)
+      : (portable ? path.join(rootDir, 'cache') : '')
     tela = {
       mode,
       exe,
@@ -320,13 +368,23 @@ export function validateV2Config(input) {
       gpuLimit,
       startTimeoutMs,
       healthTimeoutMs,
+      ...(modelsDir ? { modelsDir } : {}),
+      ...(workDir ? { workDir } : {}),
+      ...(cacheDir ? { cacheDir } : {}),
+      ...(outputDir ? { outputDir } : {}),
     }
   }
 
   const core = {
     dataDir: input.core.dataDir
-      ? resolvePath(input.core.dataDir, 'core.dataDir')
-      : path.join(os.homedir(), '.tela', 'core', 'data'),
+      ? resolvePath(input.core.dataDir, 'core.dataDir', baseDir)
+      : defaultDataDir,
+    inputDir: input.core.inputDir
+      ? resolvePath(input.core.inputDir, 'core.inputDir', baseDir)
+      : path.join(ioRoot, 'input'),
+    outputDir: input.core.outputDir
+      ? resolvePath(input.core.outputDir, 'core.outputDir', baseDir)
+      : path.join(ioRoot, 'output'),
   }
 
   return { schemaVersion: CONFIG_SCHEMA_VERSION, server, tela, core }
@@ -342,11 +400,12 @@ export async function readJsonFile(filePath) {
 }
 
 export async function loadV2Config(configPath = defaultConfigPath()) {
-  if (!existsSync(configPath)) {
-    throw new CoreError('config_missing', `Core config was not found: ${configPath}`, { status: 404 })
+  const resolvedPath = path.resolve(configPath)
+  if (!existsSync(resolvedPath)) {
+    throw new CoreError('config_missing', `Core config was not found: ${resolvedPath}`, { status: 404 })
   }
-  const raw = await readJsonFile(configPath)
-  return validateV2Config(raw)
+  const raw = await readJsonFile(resolvedPath)
+  return validateV2Config(raw, { configPath: resolvedPath })
 }
 
 export async function writeJsonAtomic(filePath, value) {
@@ -356,9 +415,29 @@ export async function writeJsonAtomic(filePath, value) {
   await rename(temp, filePath)
 }
 
+/// Keeps on-disk paths portable: paths inside the config folder are persisted as
+/// relative paths (forward slashes), while external paths outside the folder
+/// (e.g. a shared ComfyUI model dir) stay absolute.
+export function toDiskConfig(config, configPath) {
+  const baseDir = path.dirname(path.resolve(configPath))
+  const copy = JSON.parse(JSON.stringify(config))
+  if (copy.tela) {
+    for (const field of ['exe', 'modelsDir', 'workDir', 'cacheDir', 'outputDir']) {
+      if (copy.tela[field]) copy.tela[field] = toDiskRelative(copy.tela[field], baseDir)
+    }
+  }
+  if (copy.core) {
+    for (const field of ['dataDir', 'inputDir', 'outputDir']) {
+      if (copy.core[field]) copy.core[field] = toDiskRelative(copy.core[field], baseDir)
+    }
+  }
+  return copy
+}
+
 export async function saveV2Config(configPath, config) {
-  const validated = validateV2Config(config)
-  await writeJsonAtomic(configPath, validated)
+  const resolvedPath = path.resolve(configPath)
+  const validated = validateV2Config(config, { configPath: resolvedPath })
+  await writeJsonAtomic(resolvedPath, toDiskConfig(validated, resolvedPath))
   return validated
 }
 
@@ -404,11 +483,12 @@ export async function initV2Config({
       }
     : {
         mode,
+        exe: telaExe || '',
         baseUrl,
         apiKey: apiKey || '',
         startupArgs,
       }
-  const config = validateV2Config({
+  const config = await saveV2Config(configPath, {
     schemaVersion: CONFIG_SCHEMA_VERSION,
     server: {
       host: serverHost,
@@ -417,8 +497,7 @@ export async function initV2Config({
       ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
     },
     tela,
-    core: { dataDir: dataDir || path.join(os.homedir(), '.tela', 'core', 'data') },
+    core: { ...(dataDir ? { dataDir } : {}) },
   })
-  await writeJsonAtomic(configPath, config)
-  return { configPath, config }
+  return { configPath: path.resolve(configPath), config }
 }

@@ -51,7 +51,11 @@ class CoreProcessManager {
         spec.program,
         spec.arguments,
         runInShell: false,
-        workingDirectory: File(spec.program).parent.path,
+        workingDirectory: spec.coreRootDirectory,
+        environment: {
+          'TELA_CORE_ROOT_DIR': spec.coreRootDirectory,
+          if (spec.configPath.isNotEmpty) 'TELACORE_CONFIG': spec.configPath,
+        },
       );
     } catch (error) {
       _starting = false;

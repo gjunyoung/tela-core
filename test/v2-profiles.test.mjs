@@ -164,6 +164,27 @@ test('v2 Core profile API manages profiles and defaults with Core auth', async (
   assert.equal(deleted.status, 200)
   assert.equal((await deleted.json()).deleted.id, 'unused')
 
+  // Partial update merges by default instead of wiping other uses.
+  const partial = await (await fetch(`${core.url}/v1/core/defaults`, {
+    method: 'PUT',
+    headers: { ...AUTH, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ defaults: { 'image.generate': 'h3-image' } }),
+  })).json()
+  assert.deepEqual(partial.defaults, { 'image.generate': 'h3-image', 'image.edit': 'h3-image' })
+  // Explicit null clears only that use.
+  const nulled = await (await fetch(`${core.url}/v1/core/defaults`, {
+    method: 'PUT',
+    headers: { ...AUTH, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ defaults: { 'image.edit': null } }),
+  })).json()
+  assert.deepEqual(nulled.defaults, { 'image.generate': 'h3-image' })
+  // Restore second binding so delete remains protected until full replace clears all.
+  await fetch(`${core.url}/v1/core/defaults`, {
+    method: 'PUT',
+    headers: { ...AUTH, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ defaults: { 'image.edit': 'h3-image' } }),
+  })
+
   const status = await (await fetch(`${core.url}/v1/core/status`, { headers: AUTH })).json()
   assert.equal(status.profiles.count, 1)
   assert.equal(status.profiles.defaults['image.generate'], 'h3-image')
@@ -171,7 +192,7 @@ test('v2 Core profile API manages profiles and defaults with Core auth', async (
   const cleared = await fetch(`${core.url}/v1/core/defaults`, {
     method: 'PUT',
     headers: { ...AUTH, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ defaults: {} }),
+    body: JSON.stringify({ defaults: {}, replace: true }),
   })
   assert.equal(cleared.status, 200)
   const deleteLast = await fetch(`${core.url}/v1/core/profiles/h3-image`, {

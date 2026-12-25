@@ -352,6 +352,11 @@ class CoreEngineStatus {
     required this.args,
     required this.resources,
     required this.lastError,
+    this.port,
+    this.configuredPort,
+    this.portFallback,
+    this.portConflict,
+    this.bundledExe,
   });
 
   final String mode;
@@ -362,9 +367,16 @@ class CoreEngineStatus {
   final List<String> args;
   final CoreEngineResources resources;
   final String? lastError;
+  final int? port;
+  final int? configuredPort;
+  final Map<String, dynamic>? portFallback;
+  final Map<String, dynamic>? portConflict;
+  final String? bundledExe;
 
   factory CoreEngineStatus.fromJson(Map<String, dynamic> json) {
     final rawProfile = json['profile'];
+    final rawFallback = json['portFallback'];
+    final rawConflict = json['portConflict'];
     return CoreEngineStatus(
       mode: _string(json['mode']) ?? '',
       status: _string(json['status']) ?? '',
@@ -376,6 +388,15 @@ class CoreEngineStatus {
       args: _jsonList(json['args']).whereType<String>().toList(growable: false),
       resources: CoreEngineResources.fromJson(_jsonMap(json['resources'])),
       lastError: _string(json['lastError']),
+      port: _int(json['port']),
+      configuredPort: _int(json['configuredPort']),
+      portFallback: rawFallback is Map
+          ? Map<String, dynamic>.from(rawFallback)
+          : null,
+      portConflict: rawConflict is Map
+          ? Map<String, dynamic>.from(rawConflict)
+          : null,
+      bundledExe: _string(json['bundledExe']),
     );
   }
 }

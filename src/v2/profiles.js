@@ -472,17 +472,20 @@ export class ProfileStore {
     return clone(updated)
   }
 
-  async setDefaults(input) {
+  async setDefaults(input, { merge = false } = {}) {
     this._requireInitialized()
     if (!isObject(input)) {
       throw new CoreError('invalid_defaults', 'Defaults must be an object', { status: 400 })
     }
-    const next = {}
+    const next = merge ? { ...this.defaults } : {}
     for (const [use, profileId] of Object.entries(input)) {
       if (!USE_SET.has(use)) {
         throw new CoreError('invalid_use', `Unknown profile use in defaults: ${use}`, { status: 400 })
       }
-      if (profileId === null || profileId === undefined || profileId === '') continue
+      if (profileId === null || profileId === undefined || profileId === '') {
+        delete next[use]
+        continue
+      }
       if (typeof profileId !== 'string' || !this.byId.has(profileId)) {
         throw new CoreError('profile_not_found', `Defaults reference unknown profile: ${profileId}`, { status: 400 })
       }

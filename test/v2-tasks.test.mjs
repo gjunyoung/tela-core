@@ -83,9 +83,20 @@ test('v2 task API runs official CLI commands with serve coordination and logs', 
   })
   await core.start({ port: 0, host: '127.0.0.1' })
 
+  const bare = await api(core, '/v1/tasks', {
+    method: 'POST',
+    body: { command: 'render', args: ['--prompt', 'bare image'] },
+  })
+  assert.equal(bare.response.status, 400)
+  assert.equal(bare.payload.error.code, 'render_profile_required')
+
   const created = await api(core, '/v1/tasks', {
     method: 'POST',
-    body: { command: 'render', args: ['--prompt', 'task image', '--size', '512x512'] },
+    body: {
+      command: 'render',
+      args: ['--prompt', 'task image', '--size', '512x512'],
+      runtime: { startupArgs: [] },
+    },
   })
   assert.equal(created.response.status, 202, JSON.stringify(created.payload))
   assert.equal(created.payload.task.command, 'render')
@@ -147,7 +158,7 @@ test('v2 task API cancels a running CLI task', async (t) => {
 
   const created = await api(core, '/v1/tasks', {
     method: 'POST',
-    body: { command: 'render', args: ['--sleep-ms', '10000'] },
+    body: { command: 'render', args: ['--sleep-ms', '10000'], runtime: { startupArgs: [] } },
   })
   assert.equal(created.response.status, 202)
   const id = created.payload.task.id
@@ -179,7 +190,11 @@ test('v2 task API passes through every official CLI-only command', async (t) => 
   for (const command of ['render', 'refmod', 'pull', 'quantize', 'doctor']) {
     const created = await api(core, '/v1/tasks', {
       method: 'POST',
-      body: { command, args: ['--probe', command] },
+      body: {
+        command,
+        args: ['--probe', command],
+        ...(command === 'render' ? { runtime: { startupArgs: [] } } : {}),
+      },
     })
     assert.equal(created.response.status, 202)
     const finished = await waitForTask(core, created.payload.task.id)
@@ -244,10 +259,21 @@ test('v2 render tasks resolve profile defaults and per-request runtime overrides
   })
   assert.equal(defaults.response.status, 200)
 
+  const implicitDefault = await api(core, '/v1/tasks', {
+    method: 'POST',
+    body: {
+      command: 'render',
+      args: ['--prompt', 'task image'],
+    },
+  })
+  assert.equal(implicitDefault.response.status, 400)
+  assert.equal(implicitDefault.payload.error.code, 'render_profile_required')
+
   const first = await api(core, '/v1/tasks', {
     method: 'POST',
     body: {
       command: 'render',
+      profileId: 'render-profile',
       args: ['--prompt', 'task image', '--checkpoint', 'client.safetensors'],
     },
   })
@@ -282,10 +308,8 @@ test('v2 render tasks resolve profile defaults and per-request runtime overrides
     method: 'POST',
     body: { command: 'render', args: ['--prompt', 'raw render'], profileId: null },
   })
-  assert.equal(raw.response.status, 202)
-  const rawDone = await waitForTask(core, raw.payload.task.id)
-  assert.equal(rawDone.status, 'succeeded', JSON.stringify(rawDone.error))
-  assert.doesNotMatch(rawDone.stdout, /profile-vae\.safetensors/)
+  assert.equal(raw.response.status, 400)
+  assert.equal(raw.payload.error.code, 'render_profile_required')
 
   const upscaleProfile = await api(core, '/v1/core/profiles', {
     method: 'POST',
@@ -311,6 +335,37 @@ test('v2 render tasks resolve profile defaults and per-request runtime overrides
   assert.equal(upscaledDone.status, 'succeeded', JSON.stringify(upscaledDone.error))
   assert.match(upscaledDone.stdout, /--upscaler relayvsr/)
   assert.match(upscaledDone.stdout, /--lora adapters\/taomate\.safetensors:1/)
+
+  const defaultsUpscale = await api(core, '/v1/core/defaults', {
+    method: 'PUT',
+    body: { defaults: { 'video.upscale': 'upscale-profile' } },
+  })
+  assert.equal(defaultsUpscale.response.status, 200, JSON.stringify(defaultsUpscale.payload))
+  const byUse = await api(core, '/v1/tasks', {
+    method: 'POST',
+    body: {
+      command: 'render',
+      use: 'video.upscale',
+      args: ['-i', 'clip.mp4', '-o', 'clip_use_2x.mp4'],
+    },
+  })
+  assert.equal(byUse.response.status, 202, JSON.stringify(byUse.payload))
+  const byUseDone = await waitForTask(core, byUse.payload.task.id)
+  assert.equal(byUseDone.status, 'succeeded', JSON.stringify(byUseDone.error))
+  assert.equal(byUseDone.profileId, 'upscale-profile')
+  assert.match(byUseDone.stdout, /--upscaler relayvsr/)
+
+  const wrongUse = await api(core, '/v1/tasks', {
+    method: 'POST',
+    body: {
+      command: 'render',
+      use: 'video.upscale',
+      profileId: 'render-profile',
+      args: ['-i', 'clip.mp4'],
+    },
+  })
+  assert.equal(wrongUse.response.status, 409)
+  assert.equal(wrongUse.payload.error.code, 'profile_use_mismatch')
 
   const rejected = await api(core, '/v1/tasks', {
     method: 'POST',
@@ -338,7 +393,7 @@ test('v2 CLI task waits for Tela serve queues to drain and calls /free before ru
   fake.setJobs({ queued: 1, inProgress: 0 })
   const created = await api(core, '/v1/tasks', {
     method: 'POST',
-    body: { command: 'render', args: ['--prompt', 'wait for idle'] },
+    body: { command: 'render', args: ['--prompt', 'wait for idle'], runtime: { startupArgs: [] } },
   })
   const id = created.payload.task.id
   await waitFor(async () => {

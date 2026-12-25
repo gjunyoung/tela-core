@@ -150,6 +150,52 @@ test('v2 feature switches gate API requests and capabilities', async (t) => {
   assert.equal(blockedRender.status, 403)
   assert.equal((await blockedRender.json()).error.code, 'feature_disabled')
 
+  // video.upscale tasks are gated by videoUpscale, independent of render.
+  await api('/v1/core/features', {
+    method: 'PUT',
+    body: { features: { videoUpscale: true } },
+  })
+  const upscaleTask = await api('/v1/tasks', {
+    method: 'POST',
+    body: { command: 'render', use: 'video.upscale', args: ['-i', 'a.mp4'] },
+  })
+  assert.equal(upscaleTask.status, 409) // video.upscale default profile not configured yet
+  assert.equal((await upscaleTask.json()).error.code, 'profile_not_configured')
+
+  const createdUpscaleProfile = await api('/v1/core/profiles', {
+    method: 'POST',
+    body: {
+      id: 'upscale-only',
+      uses: ['video.upscale'],
+      startupArgs: ['--upscaler', 'relayvsr'],
+    },
+  })
+  assert.equal(createdUpscaleProfile.status, 201)
+  await api('/v1/core/defaults', {
+    method: 'PUT',
+    body: { defaults: { 'video.upscale': 'upscale-only' } },
+  })
+  const allowedUpscale = await api('/v1/tasks', {
+    method: 'POST',
+    body: { command: 'render', use: 'video.upscale', args: ['-i', 'a.mp4'] },
+  })
+  assert.equal(allowedUpscale.status, 202)
+
+  await api('/v1/core/features', {
+    method: 'PUT',
+    body: { features: { videoUpscale: false, render: true } },
+  })
+  const blockedUpscale = await api('/v1/tasks', {
+    method: 'POST',
+    body: { command: 'render', use: 'video.upscale', args: ['-i', 'a.mp4'] },
+  })
+  assert.equal(blockedUpscale.status, 403)
+  assert.equal((await blockedUpscale.json()).error.code, 'feature_disabled')
+  await api('/v1/core/features', {
+    method: 'PUT',
+    body: { features: { videoUpscale: true, render: true } },
+  })
+
   const invalid = await api('/v1/core/features', {
     method: 'PUT',
     body: { features: { render: 'no' } },

@@ -445,8 +445,42 @@ export function createServer({
   /// B tasks are raw official CLI invocations. Only render accepts the
   /// serve-style model stack flags, so profile defaults and per-request
   /// runtime configuration apply to render exclusively.
+  function runtimeForUpscaleTaskPayload(payload) {
+    if (payload.command !== 'render') {
+      throw new CoreError('invalid_task', 'video.upscale tasks must run through the internal render command', { status: 400 })
+    }
+    const hasRuntime = Object.hasOwn(payload, 'runtime') && payload.runtime !== undefined && payload.runtime !== null
+    if (hasRuntime) {
+      throw new CoreError('invalid_task', 'video.upscale tasks select a saved profile, not runtime', { status: 400 })
+    }
+    if (!profiles) {
+      throw new CoreError('profiles_unavailable', 'Core profile support is not enabled', { status: 503 })
+    }
+    const profileId = typeof payload.profileId === 'string' && payload.profileId.trim()
+      ? payload.profileId.trim()
+      : null
+    const profile = profileId
+      ? profiles.get(profileId)
+      : profiles.resolveForCapability('video.upscale')
+    if (!profile.uses.includes('video.upscale')) {
+      throw new CoreError(
+        'profile_use_mismatch',
+        `Profile ${profile.id} does not declare use video.upscale`,
+        { status: 409 },
+      )
+    }
+    return runtimeFromProfile(profile)
+  }
+
   function runtimeForTaskPayload(payload) {
     const command = payload.command
+    const taskUse = payload.use
+    if (taskUse !== undefined && taskUse !== null && taskUse !== '') {
+      if (taskUse !== 'video.upscale') {
+        throw new CoreError('invalid_task', 'Task use only supports video.upscale when specified', { status: 400 })
+      }
+      return runtimeForUpscaleTaskPayload(payload)
+    }
     const hasRuntime = Object.hasOwn(payload, 'runtime') && payload.runtime !== undefined
     const hasProfile = Object.hasOwn(payload, 'profileId') && payload.profileId !== undefined
     const runtimeProvided = hasRuntime && payload.runtime !== null
@@ -541,7 +575,7 @@ export function createServer({
       }
       const payload = await readJsonObject(req, config.server.maxBodyBytes, 'Config update')
       const state = await configState()
-      const next = mergeConfigPatch(state.config, payload)
+      const next = mergeConfigPatch(state.config, payload, { configPath })
       await saveV2Config(configPath, next)
       const restartRequired = JSON.stringify(next) !== JSON.stringify(config)
       sendJson(res, 200, {
@@ -577,7 +611,7 @@ export function createServer({
         }
       }
       const state = await configState()
-      const next = mergeConfigPatch(state.config, { tela: payload })
+      const next = mergeConfigPatch(state.config, { tela: payload }, configPath ? { configPath } : {})
       if (configPath) await saveV2Config(configPath, next)
       config.tela.vramBudget = next.tela.vramBudget
       config.tela.gpuLimit = next.tela.gpuLimit
@@ -628,7 +662,7 @@ export function createServer({
       }
       if (method === 'PUT') {
         const payload = await readJsonObject(req, config.server.maxBodyBytes, 'Defaults')
-        const defaults = await profiles.setDefaults(payload.defaults)
+        const defaults = await profiles.setDefaults(payload.defaults, { merge: payload.replace !== true })
         sendJson(res, 200, { defaults })
         return
       }
@@ -764,12 +798,25 @@ export function createServer({
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         throw new CoreError('invalid_task', 'Request body must be a JSON object', { status: 400 })
       }
+      const upscaleTask = payload.use === 'video.upscale'
       if (
         features &&
         payload.command === 'render' &&
-        !features.isEnabled('render')
+        ((upscaleTask && !features.allowsUse('video.upscale'))
+          || (!upscaleTask && !features.isEnabled('render')))
       ) {
-        throw featureDisabled('render')
+        throw featureDisabled(upscaleTask ? 'video.upscale' : 'render')
+      }
+      if (payload.command === 'render' && !upscaleTask) {
+        const hasProfile = typeof payload.profileId === 'string' && payload.profileId.trim().length > 0
+        const hasRuntime = payload.runtime !== undefined && payload.runtime !== null
+        if (!hasProfile && !hasRuntime) {
+          throw new CoreError(
+            'render_profile_required',
+            'Bare render tasks without profileId or runtime are disabled',
+            { status: 400 },
+          )
+        }
       }
       const runtime = runtimeForTaskPayload(payload)
       const task = tasks.enqueue({ command: payload.command, args: payload.args, runtime })

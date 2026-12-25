@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:path/path.dart' as p;
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
@@ -10,7 +12,9 @@ import 'core_launch.dart';
 import 'core_setup.dart';
 import 'form_validation.dart';
 import 'path_picker.dart';
+import 'tela_detection.dart';
 import 'tela_glyphs.dart';
+import 'tela_surface.dart';
 
 import 'tela_localizations.dart';
 
@@ -20,11 +24,13 @@ class CoreSetupApp extends StatelessWidget {
     required this.configPath,
     required this.launchSpec,
     required this.onConfigured,
+    this.environment,
   });
 
   final String configPath;
   final CoreLaunchSpec launchSpec;
   final Future<String?> Function() onConfigured;
+  final CoreSetupEnvironment? environment;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +39,7 @@ class CoreSetupApp extends StatelessWidget {
         configPath: configPath,
         launchSpec: launchSpec,
         onConfigured: onConfigured,
+        environment: environment,
       ),
     );
   }
@@ -44,11 +51,13 @@ class CoreSetupPage extends StatefulWidget {
     required this.configPath,
     required this.launchSpec,
     required this.onConfigured,
+    this.environment,
   });
 
   final String configPath;
   final CoreLaunchSpec launchSpec;
   final Future<String?> Function() onConfigured;
+  final CoreSetupEnvironment? environment;
 
   @override
   State<CoreSetupPage> createState() => _CoreSetupPageState();
@@ -62,9 +71,99 @@ class _CoreSetupPageState extends State<CoreSetupPage> {
   final _telaPortController = TextEditingController(text: '8765');
   final _corePortController = TextEditingController(text: '17870');
   String _mode = 'managed';
+  String _engineSource = 'custom'; // bundled | existing | custom
+  CoreSetupEnvironment _env = const CoreSetupEnvironment.empty();
+  int _selectedExisting = 0;
   bool _busy = false;
   String? _error;
   Map<String, String> _errors = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _applyEnvironment(widget.environment ?? TelaDetector.detectSync());
+    if (widget.environment == null) {
+      unawaited(_enrichVersions());
+    }
+  }
+
+  void _applyEnvironment(CoreSetupEnvironment env) {
+    setState(() {
+      _env = env;
+      if (env.hasBundled) {
+        _engineSource = 'bundled';
+      } else if (env.existingEngines.isNotEmpty) {
+        _engineSource = 'existing';
+        _selectedExisting = 0;
+        _telaExeController.text = env.existingEngines.first.exePath;
+      } else {
+        _engineSource = 'custom';
+      }
+      if (_modelsDirController.text.trim().isEmpty &&
+          env.suggestedModelsDir.isNotEmpty) {
+        _modelsDirController.text = env.suggestedModelsDir;
+      }
+      if (_engineSource == 'bundled' && env.bundledExe.isNotEmpty) {
+        _telaExeController.text = env.bundledExe;
+      }
+    });
+  }
+
+  Future<void> _enrichVersions() async {
+    final enriched = await TelaDetector.detectWithVersions();
+    if (!mounted) return;
+    setState(() {
+      _env = enriched;
+      if (_engineSource == 'bundled' && enriched.bundledExe.isNotEmpty) {
+        _telaExeController.text = enriched.bundledExe;
+      } else if (_engineSource == 'existing' &&
+          enriched.existingEngines.isNotEmpty) {
+        final index = _selectedExisting < enriched.existingEngines.length
+            ? _selectedExisting
+            : 0;
+        _selectedExisting = index;
+        _telaExeController.text = enriched.existingEngines[index].exePath;
+      }
+    });
+  }
+
+  void _selectEngineSource(String source) {
+    setState(() {
+      _engineSource = source;
+      _errors = const {};
+      _error = null;
+      if (source == 'bundled') {
+        _telaExeController.text = _env.bundledExe;
+      } else if (source == 'existing') {
+        if (_env.existingEngines.isNotEmpty) {
+          final index = _selectedExisting < _env.existingEngines.length
+              ? _selectedExisting
+              : 0;
+          _selectedExisting = index;
+          _telaExeController.text = _env.existingEngines[index].exePath;
+        } else {
+          _telaExeController.clear();
+        }
+      } else if (source == 'custom') {
+        if (_telaExeController.text == _env.bundledExe ||
+            _env.existingEngines.any(
+              (e) => e.exePath == _telaExeController.text,
+            )) {
+          _telaExeController.clear();
+        }
+      }
+    });
+  }
+
+  String _relativeToConfigIfInside(String absolutePath) {
+    final normalizedRoot = p.normalize(p.dirname(p.absolute(widget.configPath)));
+    final normalizedTarget = p.normalize(p.absolute(absolutePath));
+    final rel = p.relative(normalizedTarget, from: normalizedRoot);
+    if (!rel.startsWith('..') && !p.isAbsolute(rel)) {
+      return rel.split(p.separator).join('/');
+    }
+    return normalizedTarget;
+  }
 
   @override
   void dispose() {
@@ -88,10 +187,14 @@ class _CoreSetupPageState extends State<CoreSetupPage> {
     if (_busy) return;
     final errors = <String, String>{};
     final telaExe = normalizePathInput(_telaExeController.text);
-    final exeError = validateRequiredText(telaExe, field: tr('Tela 可执行文件路径'));
-    if (exeError != null) {
-      errors['telaExe'] = exeError;
-    } else if (!File(telaExe).absolute.existsSync()) {
+    if (_mode == 'managed') {
+      final exeError = validateRequiredText(telaExe, field: tr('Tela 可执行文件路径'));
+      if (exeError != null) {
+        errors['telaExe'] = exeError;
+      } else if (!File(telaExe).absolute.existsSync()) {
+        errors['telaExe'] = tr('找不到该文件，请检查路径');
+      }
+    } else if (telaExe.isNotEmpty && !File(telaExe).absolute.existsSync()) {
       errors['telaExe'] = tr('找不到该文件，请检查路径');
     }
 
@@ -146,8 +249,11 @@ class _CoreSetupPageState extends State<CoreSetupPage> {
     }
 
     final modelsPath = _mode == 'managed' && modelsDir.isNotEmpty
-        ? Directory(modelsDir).absolute.path
+        ? _relativeToConfigIfInside(Directory(modelsDir).absolute.path)
         : '';
+    final telaExeValue = telaExe.isEmpty
+        ? ''
+        : _relativeToConfigIfInside(File(telaExe).absolute.path);
     setState(() {
       _busy = true;
       _error = null;
@@ -159,7 +265,7 @@ class _CoreSetupPageState extends State<CoreSetupPage> {
         configPath: widget.configPath,
         input: CoreSetupInput(
           mode: _mode,
-          telaExe: File(telaExe).absolute.path,
+          telaExe: telaExeValue,
           modelsDir: modelsPath,
           telaHost: '127.0.0.1',
           telaPort: telaPort!,
@@ -262,7 +368,7 @@ class _CoreSetupPageState extends State<CoreSetupPage> {
 
   Widget _buildForm(BuildContext context) {
     final colors = context.colorScheme;
-    return Card(
+    return TelaCard(
       inert: true,
       padding: const EdgeInsets.fromLTRB(26, 24, 26, 22),
       child: Column(
@@ -293,16 +399,64 @@ class _CoreSetupPageState extends State<CoreSetupPage> {
           const SizedBox(height: 16),
           _modeSelector(context),
           const SizedBox(height: 14),
-          TelaPathField(
-            controller: _telaExeController,
-            label: tr('Tela 可执行文件（必填，例如 D:\\Tela\\bin\\tela.exe）'),
-            hint: '',
-            kind: TelaPathPickerKind.file,
-            dialogTitle: tr('选择 Tela 可执行文件'),
-            enabled: !_busy,
-            errorText: _errors['telaExe'],
-            onChanged: (_) => _clearError('telaExe'),
-          ),
+          if (_mode == 'managed') ...[
+            if (_env.hasBundled || _env.existingEngines.isNotEmpty) ...[
+              _engineSourcePicker(context),
+              const SizedBox(height: 12),
+            ],
+            if (_engineSource == 'bundled' && _env.hasBundled)
+              Surface(
+                key: const Key('setup-bundled-summary'),
+                color: colors.surfaceContainerHigh,
+                shape: AppShape.all(12),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _env.bundledVersion.isEmpty
+                            ? tr('内置 Tela 引擎已就绪')
+                            : tr('内置 Tela 引擎 v{version} 已就绪', {
+                                'version': _env.bundledVersion,
+                              }),
+                        style: AppTextStyle.footnote.of(context, emphasized: true)
+                            .copyWith(color: colors.onSurface),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        tr('引擎位于当前文件夹内；缓存、配置和默认模型目录也全部保存在当前文件夹内。'),
+                        style: AppTextStyle.caption1
+                            .of(context)
+                            .copyWith(color: colors.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              TelaPathField(
+                controller: _telaExeController,
+                label: tr('Tela 可执行文件（必填，例如 D:\\Tela\\bin\\tela.exe）'),
+                hint: '',
+                kind: TelaPathPickerKind.file,
+                dialogTitle: tr('选择 Tela 可执行文件'),
+                enabled: !_busy,
+                errorText: _errors['telaExe'],
+                onChanged: (_) => _clearError('telaExe'),
+              ),
+          ] else ...[
+            TelaPathField(
+              controller: _telaExeController,
+              label: tr('用于命令行任务的 Tela 路径（可选，留空不跑本地任务）'),
+              hint: '',
+              kind: TelaPathPickerKind.file,
+              dialogTitle: tr('选择 Tela 可执行文件'),
+              enabled: !_busy,
+              errorText: _errors['telaExe'],
+              onChanged: (_) => _clearError('telaExe'),
+            ),
+          ],
           if (_mode == 'managed') ...[
             TelaPathField(
               controller: _modelsDirController,
@@ -396,6 +550,78 @@ class _CoreSetupPageState extends State<CoreSetupPage> {
     );
   }
 
+  Widget _engineSourcePicker(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_env.hasBundled)
+          _RadioOption(
+            selected: _engineSource == 'bundled',
+            title: tr('使用内置 Tela 引擎（推荐）'),
+            subtitle: tr('版本固定已适配，无需单独下载安装'),
+            enabled: !_busy,
+            onTap: () => _selectEngineSource('bundled'),
+          ),
+        if (_env.existingEngines.isNotEmpty)
+          _RadioOption(
+            selected: _engineSource == 'existing',
+            title: tr('使用我电脑上已有的 Tela'),
+            subtitle: tr('直接沿用已安装的引擎；模型目录共用，不重复下载权重'),
+            enabled: !_busy,
+            onTap: () => _selectEngineSource('existing'),
+            trailing: _engineSource == 'existing'
+                ? PopupAnchor(
+                    targetBuilder: (open) => TextButton(
+                      onPressed: open,
+                      child: Text(tr('选择 ({count} 个)', {
+                        'count': _env.existingEngines.length,
+                      })),
+                    ),
+                    popupBuilder: (context) => PopupMenu(
+                      items: [
+                        for (var i = 0; i < _env.existingEngines.length; i++)
+                          PopupMenuItem(
+                            label: _existingLabel(_env.existingEngines[i]),
+                            checked: _selectedExisting == i,
+                            onPressed: () {
+                              setState(() {
+                                _selectedExisting = i;
+                                _telaExeController.text =
+                                    _env.existingEngines[i].exePath;
+                              });
+                            },
+                          ),
+                      ],
+                    ),
+                  )
+                : null,
+          ),
+        if (_engineSource == 'existing' &&
+            _telaExeController.text.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 26, bottom: 6, top: 2),
+            child: Text(
+              _telaExeController.text,
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(color: context.colorScheme.onSurfaceVariant),
+            ),
+          ),
+        _RadioOption(
+          selected: _engineSource == 'custom',
+          title: tr('手动指定其他引擎路径'),
+          enabled: !_busy,
+          onTap: () => _selectEngineSource('custom'),
+        ),
+      ],
+    );
+  }
+
+  String _existingLabel(TelaEngineCandidate candidate) {
+    final version = candidate.version.isEmpty ? '' : ' · v${candidate.version}';
+    return '${candidate.exePath}$version';
+  }
+
   Widget _modeSelector(BuildContext context) {
     final colors = context.colorScheme;
     return Row(
@@ -448,6 +674,91 @@ class _CoreSetupPageState extends State<CoreSetupPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _RadioOption extends StatelessWidget {
+  const _RadioOption({
+    required this.selected,
+    required this.title,
+    required this.enabled,
+    required this.onTap,
+    this.subtitle = '',
+    this.trailing,
+  });
+
+  final bool selected;
+  final String title;
+  final String subtitle;
+  final bool enabled;
+  final VoidCallback onTap;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onTap : null,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Container(
+                width: 16,
+                height: 16,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: selected ? colors.primary : colors.outline,
+                    width: 1.6,
+                  ),
+                ),
+                child: selected
+                    ? Center(
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: colors.primary,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: AppTextStyle.footnote
+                        .of(context, emphasized: true)
+                        .copyWith(color: colors.onSurface),
+                  ),
+                  if (subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: AppTextStyle.caption1
+                          .of(context)
+                          .copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+      ),
     );
   }
 }
