@@ -40,7 +40,7 @@ Official Tela route errors use Tela's own `error.code`/`error.message`/`error.ty
 
 ## Official A routes
 
-These paths have the same request and response semantics as Tela 0.5.26. Core does not wrap them in a Core job.
+These paths have the same request and response semantics as the upstream Tela engine (bundled 0.6.1; external >= 0.5.26). Core does not wrap them in a Core job.
 
 | Method and path | Notes |
 |---|---|
@@ -97,7 +97,7 @@ Selection rules for official requests:
   - `POST /v1/images/edits` → `image.edit`
   - `POST /v1/videos` → the caller-supplied `X-Tela-Core-Use` (`video.text`, `video.keyframe`, `video.reference` or `video.remake`)
   - `POST /v1/videos/{id}/remix` → `video.remix`
-- Managed `POST /v1/videos` requires `X-Tela-Core-Use`; its value is not guessed from uploaded media. One image with text is ambiguous: the caller must say whether it is a keyframe or a reference. A missing use returns `400 use_required`; an unsupported use returns `400 invalid_use`.
+- Managed `POST /v1/videos` requires either `X-Tela-Core-Use` (`video.text`, `video.keyframe`, `video.reference`, `video.remake` — uses the default profile bound to that use in the UI) or `X-Tela-Core-Profile` (a specific profile id — direct profile passthrough). Core never guesses the use from uploaded media. A missing use returns `400 use_required` explaining both options; an unsupported use returns `400 invalid_use`. The `tela-core` CLI sets these headers automatically.
 - Other A routes use the currently active managed runtime if one exists; otherwise Core uses a current profile when available, and finally its config-level default engine runtime.
 - With no current profile for a use, Core returns `409 profile_not_configured`. A current profile is required to include that use in its `uses` array.
 - For external Tela mode, Core cannot change the external serve startup configuration. Runtime selection headers are validated but ignored for that engine, and `X-Tela-Core-Use` is ignored; the profile registry remains available for B `render`.
@@ -114,7 +114,7 @@ curl -H "Authorization: Bearer <core-token>" \
 
 When the selected managed runtime differs from the currently active engine runtime, Core waits for the exclusive request gate, drains Tela's queues, stops the old serve process and starts the new one before forwarding the request. That changes the Tela process boundary:
 
-> A runtime switch creates a new serve process. Video jobs, URL-format image artifacts and other process-local state created by the previous runtime are not preserved. Model changes inside the same runtime remain per-request and do not restart Tela.
+> A runtime switch creates a new serve process. Before stopping the old process, Core harvests its completed videos and generated URL images into Core's local cache (`<dataDir>/artifacts`); `GET /v1/videos/{id}`, `GET /v1/videos/{id}/content` and `GET /v1/images/{id}/content` continue to serve cached finished outputs from Core even after the old process is gone (including while the gate is busy with CLI tasks). Remix source jobs are not portable across engines: a remix that would switch away from a live source runtime is rejected with `409 source_runtime_mismatch` instead of destroying the source video. Model changes inside the same runtime remain per-request and do not restart Tela.
 
 ## Core control routes
 
@@ -281,6 +281,8 @@ Schema-version 1 and 2 stores migrate to the current schema (version 3). Old ima
 | `POST /v1/core/engine/stop` | Stops a managed engine; external engines are not stopped. |
 | `POST /v1/core/engine/free` | Calls Tela `/free` and returns `{engine, result}`. |
 | `GET /v1/core/engine/logs` | Returns `{logs: [...]}` for the recent Tela engine log ring buffer. |
+| `GET /v1/core/activity` | Returns `{items: [...]}` (newest first) from the metadata-only call ledger. Optional query: `limit` (default 200), `status`, `use`. Entries record time, `use`, matched profile, `profileSource` (`default`/`explicit`), `client` (`X-Tela-Core-Client` or CLI default), status, duration, `jobId`, error summary and reported local output file path — never thumbnails or media bytes. |
+| `POST /v1/core/activity/report` | Body `{activityId?, jobId?, file}` (`file` must be an absolute path). Lets the CLI attach the delivered local file path to the ledger entry after download. |
 
 `POST /v1/core/engine/start` accepts an optional JSON body with either:
 
@@ -454,6 +456,6 @@ An initial snapshot is sent, then one event per state change; the stream ends af
 | `tela-core task-cancel <id>` | `POST /v1/tasks/{id}/cancel` |
 | `tela-core task-events <id>` | `GET /v1/tasks/{id}/events` |
 
-The official Tela 0.5.26 API reference is in [`docs/cli.md`](https://github.com/sfumato-ai/tela/blob/v0.5.26/docs/cli.md).
+The offline full bundle embeds official Tela 0.6.1; external engines require Tela >= 0.5.26. The official Tela 0.6.1 API reference is in [`docs/cli.md`](https://github.com/sfumato-ai/tela/blob/v0.6.1/docs/cli.md).
 
 For the desktop application and its lifecycle, see [DESKTOP.md](DESKTOP.md).

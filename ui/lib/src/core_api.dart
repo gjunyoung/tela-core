@@ -196,6 +196,26 @@ class CoreApiClient {
         .toList(growable: false);
   }
 
+  Future<List<CoreActivityItem>> listActivity({
+    int limit = 200,
+    String? status,
+    String? use,
+  }) async {
+    final params = <String>[
+      'limit=$limit',
+      if (status != null && status.isNotEmpty)
+        'status=${Uri.encodeQueryComponent(status)}',
+      if (use != null && use.isNotEmpty) 'use=${Uri.encodeQueryComponent(use)}',
+    ];
+    final payload = await _request(
+      'GET',
+      '/v1/core/activity?${params.join('&')}',
+    );
+    return _jsonList(payload['items'])
+        .map((item) => CoreActivityItem.fromJson(_jsonMap(item)))
+        .toList(growable: false);
+  }
+
   Future<void> cancelTask(String id) async {
     await _request(
       'POST',
@@ -780,6 +800,78 @@ class CoreTask {
       stdout: _string(json['stdout']) ?? '',
       stderr: _string(json['stderr']) ?? '',
       error: rawError.isEmpty ? null : CoreTaskError.fromJson(rawError),
+    );
+  }
+}
+
+/// Metadata-only ledger entry for Agent/HTTP generation calls routed through Core.
+class CoreActivityItem {
+  const CoreActivityItem({
+    required this.id,
+    required this.kind,
+    required this.use,
+    required this.method,
+    required this.path,
+    required this.client,
+    required this.profileId,
+    required this.profileName,
+    required this.profileSource,
+    required this.status,
+    required this.jobId,
+    required this.progress,
+    required this.startedAt,
+    required this.finishedAt,
+    required this.durationMs,
+    required this.file,
+    required this.errorCode,
+    required this.errorMessage,
+  });
+
+  final String id;
+  final String kind;
+  final String use;
+  final String method;
+  final String path;
+  final String client;
+  final String? profileId;
+  final String? profileName;
+  final String profileSource;
+  final String status;
+  final String? jobId;
+  final double? progress;
+  final DateTime? startedAt;
+  final DateTime? finishedAt;
+  final int? durationMs;
+  final String? file;
+  final String? errorCode;
+  final String? errorMessage;
+
+  bool get isActive => status == 'queued' || status == 'running';
+  bool get isExplicitProfile => profileSource == 'explicit';
+
+  factory CoreActivityItem.fromJson(Map<String, dynamic> json) {
+    final error = _jsonMap(json['error']);
+    return CoreActivityItem(
+      id: _string(json['id']) ?? '',
+      kind: _string(json['kind']) ?? '',
+      use: _string(json['use']) ?? '',
+      method: _string(json['method']) ?? '',
+      path: _string(json['path']) ?? '',
+      client: _string(json['client']) ?? '',
+      profileId: _string(json['profileId']),
+      profileName: _string(json['profileName']),
+      profileSource: _string(json['profileSource']) ?? 'default',
+      status: _string(json['status']) ?? 'unknown',
+      jobId: _string(json['jobId']),
+      progress: json['progress'] is num
+          ? (json['progress'] as num).toDouble()
+          : null,
+      startedAt: _date(json['startedAt']),
+      finishedAt: _date(json['finishedAt']),
+      durationMs: _int(json['durationMs']),
+      file: _string(json['file']),
+      errorCode: _string(error['code']),
+      errorMessage: _string(error['message']),
     );
   }
 }

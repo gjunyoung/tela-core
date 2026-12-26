@@ -201,7 +201,8 @@ function fillTemplate(template, ctx) {
 }
 
 function headersFor(ctx, extra = {}) {
-  return { Authorization: `Bearer ${ctx.token}`, ...extra }
+  const clientName = String(process.env.TELACORE_CLIENT_NAME || 'tela-core-cli').trim() || 'tela-core-cli'
+  return { Authorization: `Bearer ${ctx.token}`, 'X-Tela-Core-Client': clientName, ...extra }
 }
 
 async function rawFetch(ctx, pathnameOrUrl, { method = 'GET', body, extraHeaders = {}, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
@@ -242,8 +243,12 @@ async function rawFetch(ctx, pathnameOrUrl, { method = 'GET', body, extraHeaders
   return { response, buffer }
 }
 
-async function requestJson(ctx, pathname, { method = 'GET', body, extraHeaders = {}, timeoutMs = REQUEST_TIMEOUT_MS, context = {} } = {}) {
+async function requestJson(ctx, pathname, { method = 'GET', body, extraHeaders = {}, timeoutMs = REQUEST_TIMEOUT_MS, context = {}, metaOut = null } = {}) {
   const { response, buffer } = await rawFetch(ctx, pathname, { method, body, extraHeaders, timeoutMs })
+  if (metaOut && typeof metaOut === 'object') {
+    metaOut.activityId = response.headers.get('x-tela-core-activity-id') || metaOut.activityId || null
+    metaOut.profileId = response.headers.get('x-tela-core-profile-id') || metaOut.profileId || null
+  }
   const text = buffer.toString('utf8')
   let payload = null
   try { payload = text ? JSON.parse(text) : null } catch { payload = null }
@@ -303,6 +308,13 @@ async function translateHttpError(ctx, { code, rawMessage, status, context }) {
   }
   if (code === 'use_required' || code === 'invalid_use') {
     return new AgentError(code, `用途标识有误：${rawMessage}`, '视频子命令会自动带上正确用途；如用 --use 覆盖过，请检查拼写（如 video.keyframe）。')
+  }
+  if (code === 'source_runtime_mismatch') {
+    return new AgentError(
+      code,
+      `源视频所在模型配置与本次 Remix 目标配置不同，切配置会让引擎里的源任务失效。${rawMessage}`,
+      '请把 video.remix 的默认模型或 --profile 指定成与源视频一致的配置；若源视频已另存为本地文件，改用支持文件输入的命令（如 video remake）处理。',
+    )
   }
   if (status === 404 && context.isRemix) {
     return new AgentError('remix_source_missing', '找不到源视频，或者源视频已不在当前常驻引擎保留的任务里（例如引擎重启/切换过配置）。', '先用 video text / video frame 重新生成源视频，拿到新的 vid_... 后紧接着运行 video remix。')
@@ -601,12 +613,14 @@ async function cmdImageGen(ctx, args, { stdout, stderr }) {
   body = mergeExtra(body, values)
   const timeoutMs = numberOption(values.timeout, 'timeout', { min: 0.05, fallback: DEFAULT_IMAGE_TIMEOUT_S }) * 1000
   progressLog(stderr, `[image gen] 已提交到用途「生成图片」，等待出图（超时 ${Math.round(timeoutMs / 1000)} 秒）…`)
+  const metaOut = {}
   const payload = await requestJson(ctx, '/v1/images/generations', {
     method: 'POST',
     body,
     extraHeaders: profileHeaders(profile && profile.id),
     timeoutMs,
     context: { use },
+    metaOut,
   })
   const images = await extractImageBuffers(ctx, payload)
   const files = []
@@ -617,6 +631,7 @@ async function cmdImageGen(ctx, args, { stdout, stderr }) {
     await writeFile(finalPath, images[i].buffer)
     files.push(finalPath)
   }
+  await reportActivity(ctx, { activityId: metaOut.activityId, file: files[0] })
   emitResult(values, stdout, { ok: true, files }, files)
 }
 
@@ -684,12 +699,14 @@ async function cmdImageEdit(ctx, args, { stdout, stderr }) {
   body = mergeExtra(body, values)
   const timeoutMs = numberOption(values.timeout, 'timeout', { min: 0.05, fallback: DEFAULT_IMAGE_TIMEOUT_S }) * 1000
   progressLog(stderr, `[image edit] 已提交到用途「编辑图片」，等待出图（超时 ${Math.round(timeoutMs / 1000)} 秒）…`)
+  const metaOut = {}
   const payload = await requestJson(ctx, '/v1/images/edits', {
     method: 'POST',
     body,
     extraHeaders: profileHeaders(profile && profile.id),
     timeoutMs,
     context: { use: 'image.edit' },
+    metaOut,
   })
   const images = await extractImageBuffers(ctx, payload)
   const files = []
@@ -700,6 +717,7 @@ async function cmdImageEdit(ctx, args, { stdout, stderr }) {
     await writeFile(finalPath, images[i].buffer)
     files.push(finalPath)
   }
+  await reportActivity(ctx, { activityId: metaOut.activityId, file: files[0] })
   emitResult(values, stdout, { ok: true, files }, files)
 }
 
@@ -768,9 +786,29 @@ async function recordJob(ctx, record) {
   try {
     const jobsDir = path.join(ctx.outputDir, '.jobs')
     await mkdir(jobsDir, { recursive: true })
-    await writeFile(path.join(jobsDir, `${record.jobId}.json`), `${JSON.stringify(record, null, 2)}\n`, 'utf8')
+    const targetFile = path.join(jobsDir, `${record.jobId}.json`)
+    let previous = {}
+    try {
+      const existing = JSON.parse(await readFile(targetFile, 'utf8'))
+      if (existing && typeof existing === 'object') previous = existing
+    } catch { /* first write or unreadable old record */ }
+    // Merge so completion/timeout updates never erase use, previewFile, etc.
+    await writeFile(targetFile, `${JSON.stringify({ ...previous, ...record }, null, 2)}\n`, 'utf8')
   } catch {
     // Best-effort recovery record; never fail generation over it.
+  }
+}
+
+async function reportActivity(ctx, { activityId = null, jobId = null, file = '' } = {}) {
+  if (!file || (!activityId && !jobId)) return
+  try {
+    await requestJson(ctx, '/v1/core/activity/report', {
+      method: 'POST',
+      body: { activityId, jobId, file: path.resolve(file) },
+      timeoutMs: 10000,
+    })
+  } catch {
+    // Best-effort ledger enrichment; never fail generation over it.
   }
 }
 
@@ -779,7 +817,7 @@ async function fetchVideoJob(ctx, id) {
   return payload && payload.video ? payload.video : payload
 }
 
-async function waitVideoJob(ctx, values, id, { stdout, stderr, previewOutPath, outTarget }) {
+async function waitVideoJob(ctx, values, id, { stdout, stderr, previewOutPath, outTarget, activityId = null }) {
   const timeoutMs = numberOption(values.timeout, 'timeout', { min: 0.05, fallback: DEFAULT_VIDEO_TIMEOUT_S }) * 1000
   const pollMs = numberOption(values['poll-interval'], 'poll-interval', { min: 0.05, fallback: 2 }) * 1000
   const started = Date.now()
@@ -815,6 +853,7 @@ async function waitVideoJob(ctx, values, id, { stdout, stderr, previewOutPath, o
       await mkdir(path.dirname(outTarget), { recursive: true })
       await writeFile(outTarget, buffer)
       await recordJob(ctx, { kind: 'video', jobId: id, status, file: outTarget, updatedAt: new Date().toISOString() })
+      await reportActivity(ctx, { activityId, jobId: id, file: outTarget })
       return { jobId: id, file: outTarget, previewFile: previewWritten || undefined, job }
     }
     if (status === 'failed' || status === 'canceled') {
@@ -846,12 +885,14 @@ async function submitVideo(ctx, values, body, use, { stdout, stderr }) {
   await ensureDirs(ctx)
   const profile = await resolveProfileSelector(ctx, values.profile, use)
   const headers = { ...profileHeaders(profile && profile.id), 'X-Tela-Core-Use': use }
+  const metaOut = {}
   const payload = await requestJson(ctx, '/v1/videos', {
     method: 'POST',
     body,
     extraHeaders: headers,
     timeoutMs: 120000,
     context: { use },
+    metaOut,
   })
   const id = payload && (payload.id || (payload.video && payload.video.id))
   if (!id) {
@@ -869,6 +910,7 @@ async function submitVideo(ctx, values, body, use, { stdout, stderr }) {
     status: 'queued',
     intendedFile: reservedOut,
     previewFile: previewOutPath || undefined,
+    activityId: metaOut.activityId || undefined,
     createdAt: new Date().toISOString(),
   })
   progressLog(stderr, `JOB_ID=${id}`)
@@ -882,7 +924,7 @@ async function submitVideo(ctx, values, body, use, { stdout, stderr }) {
     }, [id])
     return
   }
-  const done = await waitVideoJob(ctx, values, id, { stdout, stderr, previewOutPath, outTarget: reservedOut })
+  const done = await waitVideoJob(ctx, values, id, { stdout, stderr, previewOutPath, outTarget: reservedOut, activityId: metaOut.activityId })
   emitResult(values, stdout, { ok: true, jobId: id, file: done.file, ...(done.previewFile ? { previewFile: done.previewFile } : {}) }, [done.file])
 }
 
@@ -949,23 +991,25 @@ async function cmdVideo(ctx, sub, args, io) {
     const mergedBody = mergeExtra(body, values)
     const profile = await resolveProfileSelector(ctx, values.profile, 'video.remix')
     progressLog(stderr, `[video remix] 基于源任务 ${id} 提交二创…`)
+    const metaOut = {}
     const payload = await requestJson(ctx, `/v1/videos/${encodeURIComponent(id)}/remix`, {
       method: 'POST',
       body: mergedBody,
       extraHeaders: profileHeaders(profile && profile.id),
       timeoutMs: 120000,
       context: { use: 'video.remix', isRemix: true },
+      metaOut,
     })
     const newId = payload && payload.id
     if (!newId) throw new AgentError('unexpected_response', 'Remix 已提交但未返回新任务 id。', JSON.stringify(payload).slice(0, 300), { exitCode: 1 })
     const outTarget = await uniquePath(resolveOutTarget(values, ctx, `${newId}.mp4`, '.mp4'), values.overwrite)
-    await recordJob(ctx, { kind: 'video', jobId: newId, remixedFrom: id, status: 'queued', createdAt: new Date().toISOString() })
+    await recordJob(ctx, { kind: 'video', jobId: newId, remixedFrom: id, activityId: metaOut.activityId || undefined, status: 'queued', createdAt: new Date().toISOString() })
     progressLog(stderr, `JOB_ID=${newId}`)
     if (values['no-wait']) {
       emitResult(values, stdout, { ok: true, jobId: newId, resumeCommand: `${ctx.cli} video wait ${newId}` }, [newId])
       return
     }
-    const done = await waitVideoJob(ctx, values, newId, { stdout, stderr, previewOutPath: null, outTarget })
+    const done = await waitVideoJob(ctx, values, newId, { stdout, stderr, previewOutPath: null, outTarget, activityId: metaOut.activityId })
     emitResult(values, stdout, { ok: true, jobId: newId, file: done.file }, [done.file])
     return
   }

@@ -38,7 +38,7 @@ It prints engine status, each of the 8 uses with its **feature switch on/off sta
 6. **Waits by default — avoid tool timeouts**: generation subcommands wait for completion and save the result. **Set your command execution tool's timeout generously** (recommended: ≥ 900 s for images, ≥ 1800 s for video). Right after submission, stderr prints `JOB_ID=vid_...` (or `TASK_ID=task_...` for upscale/RefMod) and writes a record in `output/.jobs/`. If the tool kills the CLI on timeout, the job is still running in the engine: resume with `wait`, **do not submit a duplicate**.
 7. **Fire and resume later**: pass `--no-wait` to get the task id immediately and collect later with `video wait` or `task wait`.
 8. **Live preview is off by default**: requests use `preview: "off"`. Pass `--preview` (`auto`) or `--preview-mode linear` (or `vae`, etc.) to enable it; while in progress, the latest preview frame is saved over `<output-name>_preview.png`.
-9. **Switching profiles**: switching to a profile with different startup arguments restarts the serve engine, which drops video jobs and Remix source jobs kept in the old process.
+9. **Switching profiles and result retention**: switching between profiles with different startup arguments drains the old engine, harvests its completed videos and generated images into Core's local cache, and only then stops the old process. After a switch, `video wait <vid_id>` or the original `url` still downloads the finished output from Core instead of returning 404; only unarchived **Remix source jobs** cannot be remixed across profiles (see the Remix section). Every generation submitted by use or explicit profile is also recorded (metadata only) in the UI "Tasks → Call ledger".
 
 ## Subcommands by intent
 
@@ -76,7 +76,7 @@ It prints engine status, each of the 8 uses with its **feature switch on/off sta
 ### 7. Remix (modify an already-generated source job; use: video.remix)
 - Can only remix a completed video job still retained by the current Tela serve engine — not an arbitrary local upload.
 - Example: `tela-core video remix vid_xxxxxxxx --prompt "Keep framing and camera motion, change daytime to rainy neon night"`
-- If the source is not found (e.g. engine restarted after a profile switch), generate a fresh source video first and remix its new `vid_...` id right away. `--profile` and `--extra` are supported.
+- **Profile affinity**: a remix must run on the model profile (engine) that owns the source job. If a different profile is active, or you pass a conflicting `--profile`, Core rejects it with `source_runtime_mismatch` to avoid destroying the source video. Download the MP4 first (`video wait <vid_id> --out <path>`) and continue with `video remake --guide <file.mp4>` or `video ref` instead. If the source job is genuinely gone, generate a fresh source video and remix its new `vid_...` id right away. `--profile` and `--extra` are supported.
 
 ### 8. Multi-shot storyboard (hard cuts / frame chaining; defaults to `video.text` profile)
 - Renders up to 64 independent shots on one warm engine and concatenates them into one MP4. Use `video.text` default binding unless `--profile` overrides it.

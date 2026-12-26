@@ -91,6 +91,16 @@ async function handle(req, res) {
     }))
     return
   }
+  if (req.method === 'GET' && url.pathname === '/v1/videos') {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ object: 'list', data: [{ id: 'vid_fake', status: 'in_progress' }] }))
+    return
+  }
+  if (req.method === 'GET' && /^\/v1\/videos\/[^/]+$/.test(url.pathname)) {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ id: url.pathname.split('/')[3], object: 'video', status: 'in_progress' }))
+    return
+  }
   res.writeHead(404, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify({ error: { code: 'not_found', message: `No fake Tela route ${req.method} ${url.pathname}` } }))
 }

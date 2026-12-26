@@ -1,6 +1,6 @@
 # Tela official capability coverage
 
-Target: Tela **v0.5.26** (`sfumato-ai/tela`).
+Target: Tela **v0.6.1** (`sfumato-ai/tela`) for the offline full bundle; minimum supported external version remains **v0.5.26**. Initially audited against v0.5.26 and smoke-verified against official v0.6.1 (no A/B HTTP surface breaking changes).
 
 Tela Core covers the two official capability surfaces without Tela Workbench concepts.
 

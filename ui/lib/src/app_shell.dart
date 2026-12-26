@@ -312,7 +312,7 @@ class _CoreShellState extends State<CoreShell> {
             onOpenTasks: () => _selectPage(2),
           ),
           _ProfilesPage(controller: widget.controller, runtime: widget.runtime),
-          _TasksPage(controller: widget.controller),
+          _TasksPage(controller: widget.controller, active: _selected == 2),
           _LogsPage(controller: widget.controller),
           _SettingsPage(controller: widget.controller, runtime: widget.runtime),
         ];
@@ -3972,9 +3972,7 @@ class _SettingsPageState extends State<_SettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                tr('端口 {port} 已被其他程序占用（可能是正在运行的旧 Tela）', {
-                  'port': port,
-                }),
+                tr('端口 {port} 已被其他程序占用（可能是正在运行的旧 Tela）', {'port': port}),
                 style: AppTextStyle.footnote
                     .of(context, emphasized: true)
                     .copyWith(color: colors.onSurface),
@@ -4013,7 +4011,8 @@ class _SettingsPageState extends State<_SettingsPage> {
       );
     }
 
-    final configuredPort = fallback?['configuredPort'] ?? engine?.configuredPort ?? 8765;
+    final configuredPort =
+        fallback?['configuredPort'] ?? engine?.configuredPort ?? 8765;
     final usedPort = fallback?['usedPort'] ?? engine?.port;
     return Surface(
       key: const Key('engine-port-fallback-notice'),
@@ -4029,7 +4028,8 @@ class _SettingsPageState extends State<_SettingsPage> {
                 'configured': configuredPort,
                 'used': usedPort ?? '',
               }),
-              style: AppTextStyle.footnote.of(context)
+              style: AppTextStyle.footnote
+                  .of(context)
                   .copyWith(color: colors.onSurface),
             ),
             const SizedBox(height: 8),
@@ -4053,7 +4053,11 @@ class _SettingsPageState extends State<_SettingsPage> {
   Widget _buildEngineQuickSwitch(BuildContext context, bool busy) {
     final bundled = _bundledEngineExe;
     final existing = TelaDetector.detectSync().existingEngines
-        .where((e) => bundled == null || normalizeExeKey(e.exePath) != normalizeExeKey(bundled))
+        .where(
+          (e) =>
+              bundled == null ||
+              normalizeExeKey(e.exePath) != normalizeExeKey(bundled),
+        )
         .toList(growable: false);
     if (bundled == null && existing.isEmpty) return const SizedBox.shrink();
     final colors = context.colorScheme;
@@ -4336,7 +4340,9 @@ class _SettingsPageState extends State<_SettingsPage> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(
-                      tr('说明：工作目录是引擎处理上传素材与中间文件的临时工作区，不是成品目录。默认已放在 Tela Core 文件夹内的 cache/work。'),
+                      tr(
+                        '说明：工作目录是引擎处理上传素材与中间文件的临时工作区，不是成品目录。默认已放在 Tela Core 文件夹内的 cache/work。',
+                      ),
                       style: AppTextStyle.footnote
                           .of(context)
                           .copyWith(color: colors.onSurfaceVariant),
@@ -4497,9 +4503,10 @@ class _SettingsPageState extends State<_SettingsPage> {
 }
 
 class _TasksPage extends StatefulWidget {
-  const _TasksPage({required this.controller});
+  const _TasksPage({required this.controller, this.active = true});
 
   final CoreController controller;
+  final bool active;
 
   @override
   State<_TasksPage> createState() => _TasksPageState();
@@ -4507,6 +4514,9 @@ class _TasksPage extends StatefulWidget {
 
 class _TasksPageState extends State<_TasksPage> {
   String? _selectedId;
+  String _tab = 'cli';
+  final GlobalKey<_ActivityLedgerPanelState> _ledgerKey =
+      GlobalKey<_ActivityLedgerPanelState>();
 
   CoreController get controller => widget.controller;
 
@@ -4541,104 +4551,136 @@ class _TasksPageState extends State<_TasksPage> {
           children: [
             _PageHeader(
               title: tr('任务'),
-              trailing: _RefreshButton(controller: controller),
+              trailing: _tab == 'cli'
+                  ? _RefreshButton(controller: controller)
+                  : TonalButton(
+                      label: tr('刷新台账'),
+                      onPressed: () =>
+                          _ledgerKey.currentState?.reload(forceUi: true),
+                    ),
             ),
             if (controller.error case final message?) ...[
               const SizedBox(height: _sectionGap),
               _ErrorBanner(message: message),
             ],
             const SizedBox(height: _sectionGap),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+                width: 360,
+                child: SegmentedControl<String>(
+                  segments: [('cli', tr('工具任务')), ('activity', tr('调用台账'))],
+                  value: _tab,
+                  onChanged: (value) => setState(() => _tab = value),
+                ),
+              ),
+            ),
+            const SizedBox(height: _sectionGap),
             Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    flex: 5,
-                    child: TelaCard(
-                      inert: true,
-                      padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            tr('任务队列'),
-                            style: telaCardTitleStyle(context)
-                                .copyWith(color: colors.onSurface),
+              child: _tab == 'activity'
+                  ? _ActivityLedgerPanel(
+                      key: _ledgerKey,
+                      controller: controller,
+                      active: widget.active && _tab == 'activity',
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          flex: 5,
+                          child: TelaCard(
+                            inert: true,
+                            padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  tr('任务队列'),
+                                  style: telaCardTitleStyle(context)
+                                      .copyWith(color: colors.onSurface),
+                                ),
+                                const SizedBox(height: 6),
+                                Expanded(
+                                  child: tasks.isEmpty
+                                      ? _EmptyState(
+                                          message: tr('暂无任务'),
+                                          detail: tr(
+                                            '其他程序提交给 Tela Core 的任务会显示在这里。',
+                                          ),
+                                          glyph: TelaGlyphs.tasks,
+                                          center: true,
+                                        )
+                                      : ListView(
+                                          padding: EdgeInsets.zero,
+                                          children: [
+                                            for (final (index, task)
+                                                in tasks.indexed) ...[
+                                              ListRow(
+                                                leading: GlyphIcon(
+                                                  TelaGlyphs.tasks,
+                                                  size: 22,
+                                                  color: colors.primary,
+                                                ),
+                                                title: Text(
+                                                  '${_taskCommandLabel(task.command)} · '
+                                                  '${_taskStatusLabel(task.status)}',
+                                                  style:
+                                                      telaRowTitleStyle(
+                                                        context,
+                                                      ).copyWith(
+                                                        color: colors.onSurface,
+                                                      ),
+                                                ),
+                                                subtitle: Text(
+                                                  _formatDateTime(
+                                                    task.createdAt,
+                                                  ),
+                                                  style: AppTextStyle.footnote
+                                                      .of(context)
+                                                      .copyWith(
+                                                        color: colors
+                                                            .onSurfaceVariant,
+                                                      ),
+                                                ),
+                                                trailing: TextButton(
+                                                  onPressed: () =>
+                                                      _selectTask(task.id),
+                                                  child: Text(tr('查看')),
+                                                ),
+                                              ),
+                                              if (index != tasks.length - 1)
+                                                const Divider(),
+                                            ],
+                                          ],
+                                        ),
+                                ),
+                              ],
+                            ),
                           ),
-                          const SizedBox(height: 6),
-                          Expanded(
-                            child: tasks.isEmpty
-                                ? _EmptyState(
-                                    message: tr('暂无任务'),
-                                    detail: tr('其他程序提交给 Tela Core 的任务会显示在这里。'),
+                        ),
+                        const SizedBox(width: _sectionGap),
+                        Expanded(
+                          flex: 7,
+                          child: selected == null
+                              ? TelaCard(
+                                  inert: true,
+                                  child: _EmptyState(
+                                    message: tr('选择一个任务'),
+                                    detail: tr('从左侧列表点击「查看」。'),
                                     glyph: TelaGlyphs.tasks,
                                     center: true,
-                                  )
-                                : ListView(
-                                    padding: EdgeInsets.zero,
-                                    children: [
-                                      for (final (index, task)
-                                          in tasks.indexed) ...[
-                                        ListRow(
-                                          leading: GlyphIcon(
-                                            TelaGlyphs.tasks,
-                                            size: 22,
-                                            color: colors.primary,
-                                          ),
-                                          title: Text(
-                                            '${_taskCommandLabel(task.command)} · '
-                                            '${_taskStatusLabel(task.status)}',
-                                            style: telaRowTitleStyle(
-                                              context,
-                                            ).copyWith(color: colors.onSurface),
-                                          ),
-                                          subtitle: Text(
-                                            _formatDateTime(task.createdAt),
-                                            style: AppTextStyle.footnote
-                                                .of(context)
-                                                .copyWith(
-                                                  color:
-                                                      colors.onSurfaceVariant,
-                                                ),
-                                          ),
-                                          trailing: TextButton(
-                                            onPressed: () =>
-                                                _selectTask(task.id),
-                                            child: Text(tr('查看')),
-                                          ),
-                                        ),
-                                        if (index != tasks.length - 1)
-                                          const Divider(),
-                                      ],
-                                    ],
                                   ),
-                          ),
-                        ],
-                      ),
+                                )
+                              : _TaskDetailCard(
+                                  task: selected,
+                                  profileName: profileName,
+                                  busy: busy,
+                                  onCancel: () =>
+                                      controller.cancelTask(selected.id),
+                                ),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: _sectionGap),
-                  Expanded(
-                    flex: 7,
-                    child: selected == null
-                        ? TelaCard(
-                            inert: true,
-                            child: _EmptyState(
-                              message: tr('选择一个任务'),
-                              detail: tr('从左侧列表点击「查看」。'),
-                              glyph: TelaGlyphs.tasks,
-                              center: true,
-                            ),
-                          )
-                        : _TaskDetailCard(
-                            task: selected,
-                            profileName: profileName,
-                            busy: busy,
-                            onCancel: () => controller.cancelTask(selected.id),
-                          ),
-                  ),
-                ],
-              ),
             ),
           ],
         ),
@@ -4725,6 +4767,426 @@ class _TaskDetailCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ActivityLedgerPanel extends StatefulWidget {
+  const _ActivityLedgerPanel({
+    super.key,
+    required this.controller,
+    required this.active,
+  });
+
+  final CoreController controller;
+  final bool active;
+
+  @override
+  State<_ActivityLedgerPanel> createState() => _ActivityLedgerPanelState();
+}
+
+class _ActivityLedgerPanelState extends State<_ActivityLedgerPanel> {
+  List<CoreActivityItem> _items = const [];
+  bool _loading = false;
+  bool _loadedOnce = false;
+  String? _error;
+  String? _openError;
+  String? _selectedId;
+  String _filter = 'all';
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTimer();
+    if (widget.active) unawaited(reload());
+  }
+
+  @override
+  void didUpdateWidget(covariant _ActivityLedgerPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active != oldWidget.active) _syncTimer();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _syncTimer() {
+    _timer?.cancel();
+    _timer = null;
+    if (!widget.active) return;
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) {
+      unawaited(reload());
+    });
+  }
+
+  Future<void> reload({bool forceUi = false}) async {
+    if (_loading || !mounted) return;
+    setState(() {
+      _loading = true;
+      if (forceUi || !_loadedOnce) _error = null;
+    });
+    try {
+      final items = await widget.controller.api.listActivity(limit: 200);
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _loadedOnce = true;
+        _error = null;
+        final filtered = _filtered();
+        if (_selectedId == null ||
+            !filtered.any((entry) => entry.id == _selectedId)) {
+          _selectedId = filtered.isEmpty ? null : filtered.first.id;
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadedOnce = true;
+        _error = '$error';
+      });
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  List<CoreActivityItem> _filtered() {
+    return _items
+        .where((item) {
+          return switch (_filter) {
+            'active' => item.isActive,
+            'succeeded' => item.status == 'succeeded',
+            'failed' => item.status == 'failed',
+            'interrupted' => item.status == 'interrupted',
+            _ => true,
+          };
+        })
+        .toList(growable: false);
+  }
+
+  String _filterLabel(String value) {
+    return switch (value) {
+      'active' => tr('进行中'),
+      'succeeded' => tr('成功'),
+      'failed' => tr('失败'),
+      'interrupted' => tr('已中断'),
+      _ => tr('全部状态'),
+    };
+  }
+
+  Future<void> _openFolder(String filePath) async {
+    try {
+      final file = File(filePath);
+      if (file.existsSync()) {
+        await Process.run('explorer.exe', ['/select,', filePath]);
+      } else {
+        final dir = p.dirname(filePath);
+        if (Directory(dir).existsSync()) {
+          await Process.run('explorer.exe', [dir]);
+        } else if (mounted) {
+          setState(() => _openError = tr('文件或所在文件夹不存在（可能已被移动或清理）。'));
+        }
+        return;
+      }
+      if (mounted) setState(() => _openError = null);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _openError = tr('打开文件夹失败：{error}', {'error': error}));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final items = _filtered();
+    CoreActivityItem? selected;
+    for (final item in items) {
+      if (item.id == _selectedId) selected = item;
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          flex: 5,
+          child: TelaCard(
+            inert: true,
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        tr('规矩执行台账'),
+                        style: telaCardTitleStyle(context)
+                            .copyWith(color: colors.onSurface),
+                      ),
+                    ),
+                    PopupAnchor(
+                      targetBuilder: (open) => OutlinedButton(
+                        onPressed: open,
+                        child: Text(_filterLabel(_filter)),
+                      ),
+                      popupBuilder: (context) => PopupMenu(
+                        items: [
+                          for (final key in const [
+                            'all',
+                            'active',
+                            'succeeded',
+                            'failed',
+                            'interrupted',
+                          ])
+                            PopupMenuItem(
+                              label: _filterLabel(key),
+                              checked: _filter == key,
+                              onPressed: () => setState(() {
+                                _filter = key;
+                                final filtered = _filtered();
+                                if (!filtered.any(
+                                  (entry) => entry.id == _selectedId,
+                                )) {
+                                  _selectedId = filtered.isEmpty
+                                      ? null
+                                      : filtered.first.id;
+                                }
+                              }),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Expanded(
+                  child: _error != null
+                      ? _EmptyState(
+                          message: tr('台账加载失败'),
+                          detail: _error,
+                          glyph: TelaGlyphs.tasks,
+                          center: true,
+                        )
+                      : items.isEmpty
+                      ? _EmptyState(
+                          message: _loading && !_loadedOnce
+                              ? tr('加载中…')
+                              : tr('暂无调用记录'),
+                          detail: tr('按用途或指定配置提交的生图、视频请求会记录在这里。'),
+                          glyph: TelaGlyphs.tasks,
+                          center: true,
+                        )
+                      : ListView(
+                          padding: EdgeInsets.zero,
+                          children: [
+                            for (final (index, item) in items.indexed) ...[
+                              ListRow(
+                                leading: GlyphIcon(
+                                  TelaGlyphs.tasks,
+                                  size: 22,
+                                  color: _activityStatusColor(
+                                    colors,
+                                    item.status,
+                                  ),
+                                ),
+                                title: Text(
+                                  '${_activityUseLabel(item.use)} · '
+                                  '${_activityStatusLabel(item.status)}',
+                                  style: telaRowTitleStyle(context)
+                                      .copyWith(color: colors.onSurface),
+                                ),
+                                subtitle: Text(
+                                  '${_formatDateTime(item.startedAt)} · '
+                                  '${item.isExplicitProfile ? tr('指定配置') : tr('默认绑定')}'
+                                  '${item.durationMs != null ? ' · ${_formatDuration(item.durationMs!)}' : ''}',
+                                  style: AppTextStyle.footnote
+                                      .of(context)
+                                      .copyWith(color: colors.onSurfaceVariant),
+                                ),
+                                trailing: TextButton(
+                                  onPressed: () => setState(() {
+                                    _selectedId = item.id;
+                                    _openError = null;
+                                  }),
+                                  child: Text(tr('查看')),
+                                ),
+                              ),
+                              if (index != items.length - 1) const Divider(),
+                            ],
+                          ],
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: _sectionGap),
+        Expanded(
+          flex: 7,
+          child: selected == null
+              ? TelaCard(
+                  inert: true,
+                  child: _EmptyState(
+                    message: tr('选择一条调用记录'),
+                    detail: tr('从左侧列表点击「查看」，查看配置命中与文件路径。'),
+                    glyph: TelaGlyphs.tasks,
+                    center: true,
+                  ),
+                )
+              : _buildDetail(context, selected),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDetail(BuildContext context, CoreActivityItem item) {
+    final colors = context.colorScheme;
+    final file = item.file;
+    final hasFile = file != null && file.isNotEmpty;
+    return TelaCard(
+      inert: true,
+      padding: EdgeInsets.zero,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${_activityUseLabel(item.use)} · ${_activityStatusLabel(item.status)}',
+              style: AppTextStyle.title3
+                  .of(context, emphasized: true)
+                  .copyWith(color: _activityStatusColor(colors, item.status)),
+            ),
+            const SizedBox(height: 10),
+            _TaskInfoRow(
+              label: tr('状态'),
+              value: _activityStatusLabel(item.status),
+            ),
+            _TaskInfoRow(
+              label: tr('用途'),
+              value: item.use.isEmpty ? tr('未声明用途（仅按指定配置透传）') : item.use,
+            ),
+            _TaskInfoRow(
+              label: tr('命中配置'),
+              value: item.profileName ?? item.profileId ?? '—',
+            ),
+            _TaskInfoRow(
+              label: tr('配置来源'),
+              value: item.isExplicitProfile
+                  ? tr('指定配置（--profile / X-Tela-Core-Profile）')
+                  : tr('界面默认绑定（X-Tela-Core-Use）'),
+            ),
+            _TaskInfoRow(
+              label: tr('调用方'),
+              value: item.client.isEmpty ? 'http' : item.client,
+            ),
+            _TaskInfoRow(
+              label: tr('开始时间'),
+              value: _formatDateTime(item.startedAt),
+            ),
+            _TaskInfoRow(
+              label: tr('结束时间'),
+              value: _formatDateTime(item.finishedAt),
+            ),
+            _TaskInfoRow(
+              label: tr('耗时'),
+              value: item.durationMs == null
+                  ? '—'
+                  : _formatDuration(item.durationMs!),
+            ),
+            _TaskInfoRow(label: tr('任务 ID'), value: item.jobId ?? '—'),
+            _TaskInfoRow(
+              label: tr('请求路径'),
+              value: '${item.method} ${item.path}',
+            ),
+            _TaskInfoRow(
+              label: tr('成品文件'),
+              value: hasFile ? file : tr('尚未回写本地文件路径（Agent 可直接从 Core 拉取成品）'),
+            ),
+            if (item.errorMessage != null && item.errorMessage!.isNotEmpty)
+              _TaskInfoRow(
+                label: tr('失败原因'),
+                value: item.errorCode == null || item.errorCode!.isEmpty
+                    ? item.errorMessage!
+                    : '${item.errorCode}: ${item.errorMessage}',
+                error: true,
+              ),
+            if (_openError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  _openError!,
+                  style: AppTextStyle.footnote
+                      .of(context)
+                      .copyWith(color: colors.error),
+                ),
+              ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              children: [
+                OutlinedButton(
+                  onPressed: hasFile ? () => _openFolder(file) : null,
+                  child: Text(tr('打开所在文件夹')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              tr('台账只记录文字元数据，不生成缩略图或预览；结果展示由 Agent 完成。'),
+              style: AppTextStyle.footnote
+                  .of(context)
+                  .copyWith(color: colors.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Color _activityStatusColor(ColorScheme colors, String status) {
+  return switch (status) {
+    'succeeded' => colors.success,
+    'failed' => colors.error,
+    'queued' || 'running' => colors.warning,
+    _ => colors.onSurfaceVariant,
+  };
+}
+
+String _activityStatusLabel(String status) {
+  return switch (status) {
+    'queued' => tr('排队中'),
+    'running' => tr('运行中'),
+    'succeeded' => tr('成功'),
+    'failed' => tr('失败'),
+    'canceled' => tr('已取消'),
+    'interrupted' => tr('已中断'),
+    _ => status,
+  };
+}
+
+String _activityUseLabel(String use) {
+  return switch (use) {
+    'image.generate' => tr('生成图片'),
+    'image.edit' => tr('编辑图片'),
+    'video.text' => tr('文生视频'),
+    'video.keyframe' => tr('图生视频'),
+    'video.reference' => tr('参考生视频'),
+    'video.remake' => tr('视频编辑'),
+    'video.remix' => 'Remix',
+    '' => tr('未指定用途'),
+    _ => use,
+  };
+}
+
+String _formatDuration(int durationMs) {
+  final seconds = durationMs / 1000;
+  if (seconds < 60) return '${seconds.toStringAsFixed(1)} ${tr('秒')}';
+  final minutes = (seconds / 60).floor();
+  final rest = (seconds % 60).round();
+  return '$minutes ${tr('分')} $rest ${tr('秒')}';
 }
 
 class _LogsPage extends StatelessWidget {
@@ -5729,6 +6191,7 @@ class _DashboardPageState extends State<_DashboardPage> {
     if (configured.trim().isNotEmpty) return configured.trim();
     return p.join(portableRootDirectory(), 'model');
   }
+
   final List<double> _queueSamples = [];
   int _gpuRevision = 0;
   int _vramRevision = 0;
@@ -5852,11 +6315,11 @@ class _DashboardPageState extends State<_DashboardPage> {
       left: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _PageHeader(
-            title: tr('仪表盘'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _PageHeader(
+              title: tr('仪表盘'),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

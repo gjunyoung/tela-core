@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import http from 'node:http'
+import { createReadStream, statSync } from 'node:fs'
 import { CoreError, TelaError } from '../errors.js'
 import { loadV2Config, saveV2Config } from './config.js'
 import { applyCurrentLoras } from './lora-options.js'
@@ -40,6 +41,7 @@ const PRIVATE_REQUEST_HEADERS = new Set([
   'x-tela-core-profile',
   'x-tela-core-runtime',
   'x-tela-core-use',
+  'x-tela-core-client',
 ])
 
 function noopLogger() {
@@ -243,8 +245,8 @@ function responseHeaders(upstream) {
   return headers
 }
 
-async function streamResponse(res, upstream, method) {
-  res.writeHead(upstream.status, upstream.statusText || undefined, responseHeaders(upstream))
+async function streamResponse(res, upstream, method, extraHeaders = {}) {
+  res.writeHead(upstream.status, upstream.statusText || undefined, { ...responseHeaders(upstream), ...extraHeaders })
   if (method === 'HEAD' || !upstream.body) {
     res.end()
     return
@@ -262,6 +264,46 @@ async function streamResponse(res, upstream, method) {
   res.end()
 }
 
+function streamLocalFile(req, res, filePath, contentType) {
+  const size = statSync(filePath).size
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Length': String(size),
+    'Cache-Control': 'no-cache',
+  })
+  if ((req.method || 'GET') === 'HEAD') {
+    res.end()
+    return
+  }
+  const stream = createReadStream(filePath)
+  stream.on('error', () => {
+    if (!res.writableEnded) res.destroy()
+  })
+  res.on('close', () => stream.destroy())
+  stream.pipe(res)
+}
+
+function safeHeaderToken(value) {
+  return String(value ?? '').replace(/[^\x20-\x7E]/g, '').slice(0, 120)
+}
+
+function extractImageIds(payload) {
+  const ids = []
+  const list = Array.isArray(payload?.data) ? payload.data : []
+  for (const item of list) {
+    if (item && typeof item.id === 'string' && item.id.trim()) {
+      ids.push(item.id.trim())
+      continue
+    }
+    const url = typeof item?.url === 'string' ? item.url : ''
+    const match = /\/v1\/images\/([^/?#]+)\/content/.exec(url)
+    if (match && match[1]) {
+      try { ids.push(decodeURIComponent(match[1])) } catch { ids.push(match[1]) }
+    }
+  }
+  return ids
+}
+
 export function createServer({
   config,
   engine,
@@ -270,6 +312,8 @@ export function createServer({
   profiles = null,
   features = null,
   tasks = null,
+  artifacts = null,
+  activity = null,
   configPath = null,
   requestShutdown = null,
   logger = noopLogger(),
@@ -396,7 +440,7 @@ export function createServer({
       if (!use) {
         throw new CoreError(
           'use_required',
-          `POST /v1/videos requires X-Tela-Core-Use: ${[...VIDEO_GENERATION_USES].join(', ')}`,
+          `POST /v1/videos requires either X-Tela-Core-Use (<use>: ${[...VIDEO_GENERATION_USES].join(', ')} — uses the profile bound to that use in the UI) or X-Tela-Core-Profile (<profile id> — passes through a specific profile directly). The tela-core CLI sets these headers automatically.`,
           { status: 400 },
         )
       }
@@ -411,6 +455,13 @@ export function createServer({
       return currentVideoProfileRuntime()
     }
     if (capability) return runtimeFromProfile(profiles.resolveForCapability(capability))
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/v1/videos')) {
+      // Headerless read-only video queries follow the active or in-flight target
+      // engine. Falling back to defaultProfileRuntime() here would pick e.g. the
+      // image.generate profile while a video engine is starting and bounce the
+      // engine back and forth, starving video jobs.
+      return engine.activeRuntime || engine.targetRuntime || null
+    }
     return engine.activeRuntime || defaultProfileRuntime()
   }
 
@@ -538,8 +589,79 @@ export function createServer({
     }
   }
 
-  async function handleCore(req, res, pathname) {
+  let activityRefreshInFlight = false
+  let lastActivityRefreshAt = 0
+  async function refreshActiveLedgerJobs(visibleItems) {
+    if (!activity || activityRefreshInFlight) return
+    const now = Date.now()
+    if (now - lastActivityRefreshAt < 4000) return
+    if (engine.status !== 'ready' || !engine.client?.baseUrl) return
+    const activeRows = visibleItems
+      .filter((item) => (item.status === 'queued' || item.status === 'running') && item.jobId)
+      .slice(0, 10)
+    if (activeRows.length === 0) return
+    activityRefreshInFlight = true
+    lastActivityRefreshAt = now
+    const clientInfo = engine.client
+    const headers = clientInfo.apiKey ? { Authorization: `Bearer ${clientInfo.apiKey}` } : {}
+    try {
+      await Promise.all(activeRows.map(async (row) => {
+        try {
+          const r = await fetchImpl(`${clientInfo.baseUrl}/v1/videos/${encodeURIComponent(row.jobId)}`, {
+            method: 'GET',
+            headers,
+            signal: AbortSignal.timeout(5000),
+          })
+          if (r.status === 404) {
+            activity.updateByJobId(row.jobId, {
+              status: 'failed',
+              error: { code: 'job_not_found', message: '当前引擎中已找不到该任务（可能引擎已重启或任务已被清理）。' },
+            })
+            return
+          }
+          if (!r.ok) return
+          const payload = await r.json()
+          const job = payload && payload.video && typeof payload.video === 'object' ? payload.video : payload
+          if (job && job.id) {
+            if (artifacts) artifacts.noteVideoJob(job, { activityId: row.id })
+            else activity.applyVideoView(job, row.id)
+          }
+        } catch { /* keep previous status on transient poll failure */ }
+      }))
+    } finally {
+      activityRefreshInFlight = false
+    }
+  }
+
+  async function handleCore(req, res, pathname, url = null) {
     const method = req.method || 'GET'
+    if (pathname === '/v1/core/activity' || pathname === '/v1/core/activity/report') {
+      if (!activity) {
+        throw new CoreError('activity_unavailable', 'Core activity ledger is not enabled', { status: 503 })
+      }
+      if (method === 'GET' && pathname === '/v1/core/activity') {
+        const search = url ? url.searchParams : new URLSearchParams()
+        const limit = Number(search.get('limit') || 200)
+        const status = String(search.get('status') || '')
+        const use = String(search.get('use') || '')
+        const items = activity.list({ limit, status, use })
+        sendJson(res, 200, { items })
+        void refreshActiveLedgerJobs(items)
+        return
+      }
+      if (method === 'POST' && pathname === '/v1/core/activity/report') {
+        const payload = await readJsonObject(req, 65536, 'Activity report')
+        const updated = activity.reportDelivery({
+          activityId: typeof payload.activityId === 'string' ? payload.activityId : null,
+          jobId: typeof payload.jobId === 'string' ? payload.jobId : null,
+          file: typeof payload.file === 'string' ? payload.file : '',
+        })
+        sendJson(res, 200, { ok: Boolean(updated), item: updated || null })
+        return
+      }
+      sendJson(res, 405, { error: { code: 'method_not_allowed', message: `Method ${method} not allowed for ${pathname}` } })
+      return
+    }
     if (method === 'GET' && pathname === '/v1/core/status') {
       const profileState = profiles ? profiles.list() : null
       sendJson(res, 200, {
@@ -857,16 +979,140 @@ export function createServer({
 
   async function proxyOfficial(req, res, url) {
     assertRequestFeatureAllowed(req, url)
+    const method = req.method || 'GET'
+    const pathname = url.pathname
     const runtime = runtimeForOfficialRequest(req, url)
+
+    const videoContentMatch = (method === 'GET' || method === 'HEAD')
+      ? /^\/v1\/videos\/([^/]+)\/content$/.exec(pathname)
+      : null
+    const imageContentMatch = (method === 'GET' || method === 'HEAD')
+      ? /^\/v1\/images\/([^/]+)\/content$/.exec(pathname)
+      : null
+    const videoStatusMatch = method === 'GET' ? /^\/v1\/videos\/([^/]+)$/.exec(pathname) : null
+    const videoListGet = method === 'GET' && pathname === '/v1/videos'
+    const remixMatch = method === 'POST' ? /^\/v1\/videos\/([^/]+)\/remix$/.exec(pathname) : null
+
+    // Refuse to destroy a live source job by switching away from the engine that
+    // holds it for a remix on a different profile/runtime.
+    if (remixMatch && artifacts && engine.mode !== 'external') {
+      let sourceId = remixMatch[1]
+      try { sourceId = decodeURIComponent(remixMatch[1]) } catch { /* keep raw */ }
+      const sourceEntry = artifacts.getVideo(sourceId)
+      if (
+        sourceEntry?.runtimeKey
+        && engine.activeRuntime?.key === sourceEntry.runtimeKey
+        && runtime?.key
+        && runtime.key !== sourceEntry.runtimeKey
+      ) {
+        throw new CoreError(
+          'source_runtime_mismatch',
+          `Source video ${sourceId} belongs to profile "${sourceEntry.profileName || sourceEntry.profileId || 'unknown'}", but this remix targets a different profile. Switching now would restart the engine and discard the source job. Pass a local source video file to a command that accepts files, bind video.remix to the same profile, or pass that profile explicitly.`,
+          {
+            status: 409,
+            details: {
+              sourceVideoId: sourceId,
+              sourceProfileId: sourceEntry.profileId,
+              targetProfileId: runtime.profileId || null,
+            },
+          },
+        )
+      }
+    }
+
+    // Serve already-archived outputs straight from Core's cache. This never
+    // touches the GPU and does not enter RequestGate (works during CLI tasks too).
+    if (videoContentMatch && artifacts) {
+      const vid = decodeURIComponent(videoContentMatch[1])
+      const cached = artifacts.getVideo(vid)
+      if (cached?.filePath) {
+        streamLocalFile(req, res, cached.filePath, cached.contentType || 'video/mp4', `${vid}.mp4`)
+        return
+      }
+    }
+    if (imageContentMatch && artifacts) {
+      const imgId = decodeURIComponent(imageContentMatch[1])
+      const cached = artifacts.getImage(imgId)
+      if (cached?.filePath) {
+        streamLocalFile(req, res, cached.filePath, cached.contentType || 'image/png', `${imgId}.png`)
+        return
+      }
+    }
+    if (videoStatusMatch && artifacts && engine.mode !== 'external') {
+      const vid = decodeURIComponent(videoStatusMatch[1])
+      const cached = artifacts.getVideo(vid)
+      const engineHoldsRuntime = engine.status === 'ready'
+        && engine.activeRuntime
+        && cached?.runtimeKey
+        && engine.activeRuntime.key === cached.runtimeKey
+      if (cached?.status === 'completed' && cached.jobView && !engineHoldsRuntime) {
+        sendJson(res, 200, { ...cached.jobView, status: 'completed', progress: 100 })
+        return
+      }
+    }
+
+    const isImagePost = method === 'POST' && (pathname === '/v1/images/generations' || pathname === '/v1/images/edits')
+    const isVideoPost = method === 'POST' && pathname === '/v1/videos'
+    const headerlessVideoRead = (method === 'GET' || method === 'HEAD')
+      && pathname.startsWith('/v1/videos')
+      && requestHeader(req, 'x-tela-core-profile') === null
+      && requestHeader(req, 'x-tela-core-runtime') === null
+      && requestHeader(req, 'x-tela-core-use') === null
+      && engine.mode !== 'external'
+    const isTrackedSubmit = isImagePost || isVideoPost || Boolean(remixMatch)
+    let use = null
+    if (isImagePost) use = pathname.endsWith('/edits') ? 'image.edit' : 'image.generate'
+    else if (remixMatch) use = 'video.remix'
+    else if (isVideoPost) use = requestProfileUse(req)
+    const explicitProfile = requestHeader(req, 'x-tela-core-profile') !== null
+      || requestHeader(req, 'x-tela-core-runtime') !== null
+
+    let ledgerEntry = null
+    if (isTrackedSubmit && activity) {
+      ledgerEntry = activity.begin({
+        kind: isImagePost ? 'image' : 'video',
+        use,
+        method,
+        path: pathname,
+        client: requestHeader(req, 'x-tela-core-client') || 'http',
+        profileId: runtime?.profileId || null,
+        profileName: runtime?.name || null,
+        profileSource: explicitProfile ? 'explicit' : 'default',
+      })
+    }
+
+    const meta = {
+      ledgerId: ledgerEntry?.id || null,
+      use,
+      isTrackedSubmit,
+      isImagePost,
+      isVideoPost,
+      isRemix: Boolean(remixMatch),
+      videoStatusId: videoStatusMatch ? decodeURIComponent(videoStatusMatch[1]) : null,
+      videoListGet,
+      videoContentId: videoContentMatch ? decodeURIComponent(videoContentMatch[1]) : null,
+    }
+
+    if (headerlessVideoRead && !runtime && !engine.client) {
+      throw new CoreError(
+        'engine_not_running',
+        'Tela engine is not running and no video runtime is active. Start the engine first or pass X-Tela-Core-Profile explicitly.',
+        { status: 503 },
+      )
+    }
+
     if (!gate) {
-      await proxyOfficialUngated(req, res, url, runtime)
+      await proxyOfficialUngated(req, res, url, runtime, meta)
       return
     }
     for (;;) {
+      const wanted = headerlessVideoRead
+        ? (engine.activeRuntime || engine.targetRuntime || runtime)
+        : runtime
       await gate.enterRequest()
-      if (engine.runtimeMatches(runtime)) {
+      if (engine.runtimeMatches(wanted)) {
         try {
-          await proxyOfficialUngated(req, res, url, runtime)
+          await proxyOfficialUngated(req, res, url, wanted, meta)
         } finally {
           gate.leaveRequest()
         }
@@ -875,8 +1121,11 @@ export function createServer({
       gate.leaveRequest()
       await gate.enterExclusive()
       try {
-        if (!engine.runtimeMatches(runtime)) {
-          await engine.activateRuntime(runtime)
+        const target = headerlessVideoRead
+          ? (engine.activeRuntime || engine.targetRuntime || runtime)
+          : runtime
+        if (!engine.runtimeMatches(target)) {
+          await engine.activateRuntime(target)
         }
       } finally {
         gate.leaveExclusive()
@@ -884,7 +1133,7 @@ export function createServer({
     }
   }
 
-  async function proxyOfficialUngated(req, res, url, runtime) {
+  async function proxyOfficialUngated(req, res, url, runtime, meta = null) {
     const method = req.method || 'GET'
     let body = await readBody(req, config.server.maxBodyBytes)
     if (runtime && Array.isArray(runtime.loras) && runtime.loras.length > 0) {
@@ -903,6 +1152,14 @@ export function createServer({
       if (!res.writableEnded) controller.abort()
     }
     res.on('close', abortOnClose)
+    const noteLedgerFailure = (code, message, canceled = false) => {
+      if (meta?.ledgerId && activity) {
+        activity.update(meta.ledgerId, {
+          status: canceled ? 'canceled' : 'failed',
+          error: { code, message },
+        })
+      }
+    }
     let upstream
     try {
       upstream = await fetchImpl(`${client.baseUrl}${url.pathname}${url.search}`, {
@@ -913,16 +1170,116 @@ export function createServer({
         redirect: 'manual',
       })
     } catch (error) {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted) {
+        noteLedgerFailure('client_aborted', '调用方在请求完成前断开连接', true)
+        return
+      }
+      noteLedgerFailure(
+        error && (error.name === 'AbortError' || error.name === 'TimeoutError') ? 'tela_timeout' : 'tela_unavailable',
+        error?.message || 'Engine request failed',
+      )
       if (error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
         throw new CoreError('tela_timeout', 'Tela request timed out or was aborted', { status: 504, cause: error })
       }
       throw new CoreError('tela_unavailable', 'Tela engine request failed', { status: 502, cause: error })
     }
     try {
-      await streamResponse(res, upstream, method)
+      const upstreamType = String(upstream.headers.get('content-type') || '').toLowerCase()
+      const contentLengthNum = Number(upstream.headers.get('content-length') || 0)
+      const isJsonBody = upstreamType.includes('application/json')
+      const bufferJson = isJsonBody && (
+        (!upstream.ok && (contentLengthNum === 0 || contentLengthNum <= 262144))
+        || (upstream.ok && (meta?.isVideoPost || meta?.isRemix || meta?.videoStatusId || meta?.videoListGet))
+        || (upstream.ok && meta?.isImagePost && contentLengthNum > 0 && contentLengthNum <= 1048576)
+      )
+
+      const extraHeaders = {}
+      if (meta?.ledgerId) extraHeaders['x-tela-core-activity-id'] = safeHeaderToken(meta.ledgerId)
+      if (runtime?.profileId) extraHeaders['x-tela-core-profile-id'] = safeHeaderToken(runtime.profileId)
+
+      if (bufferJson) {
+        const rawBuf = Buffer.from(await upstream.arrayBuffer())
+        let payload = null
+        try { payload = rawBuf.length ? JSON.parse(rawBuf.toString('utf8')) : null } catch { payload = null }
+        let outBuf = rawBuf
+
+        if (!upstream.ok) {
+          const errObj = payload?.error && typeof payload.error === 'object' ? payload.error : null
+          const errMessage = errObj?.message || (typeof payload?.error === 'string' ? payload.error : '') || rawBuf.toString('utf8').slice(0, 300)
+          const errCode = errObj?.code || `http_${upstream.status}`
+          if (meta?.isTrackedSubmit) noteLedgerFailure(errCode, errMessage || `HTTP ${upstream.status}`)
+        } else if (payload && typeof payload === 'object') {
+          let changed = false
+          if (meta?.isVideoPost || meta?.isRemix) {
+            const videoObj = payload.video && typeof payload.video === 'object' ? payload.video : payload
+            const vid = payload.id || videoObj.id
+            if (vid) {
+              const view = {
+                ...videoObj,
+                id: String(vid),
+                status: videoObj.status || payload.status || 'queued',
+                progress: videoObj.progress ?? payload.progress ?? 0,
+              }
+              artifacts?.noteVideoJob(view, { runtime, use: meta.use, activityId: meta.ledgerId })
+              if (!meta?.ledgerId && activity) activity.applyVideoView(view)
+            }
+          }
+          if (meta?.videoStatusId) {
+            const job = payload.video && typeof payload.video === 'object' ? payload.video : payload
+            const view = { ...job, id: job.id || meta.videoStatusId }
+            artifacts?.updateVideoStatus(meta.videoStatusId, view, { runtime })
+            if (!artifacts && activity) activity.applyVideoView(view)
+            if (job.status === 'completed' && artifacts) {
+              // Background relay cache: protects the finished file against
+              // serve eviction and future profile switches.
+              void artifacts.archiveVideo(meta.videoStatusId, client, job)
+            }
+          }
+          if (meta?.videoListGet && Array.isArray(payload.data) && artifacts) {
+            const existing = new Set(payload.data.map((x) => (x && x.id ? String(x.id) : '')))
+            const extras = artifacts.listCachedCompletedVideos(30).filter((x) => !existing.has(String(x.id)))
+            if (extras.length) {
+              payload.data = [...payload.data, ...extras]
+              changed = true
+            }
+          }
+          if (meta?.isImagePost && Array.isArray(payload.data)) {
+            const ids = extractImageIds(payload)
+            if (ids.length && artifacts) {
+              artifacts.noteImageIds(ids, { runtime, use: meta.use, activityId: meta.ledgerId })
+            }
+            activity?.update(meta?.ledgerId, { status: 'succeeded' })
+          }
+          if (changed) {
+            outBuf = Buffer.from(JSON.stringify(payload), 'utf8')
+          }
+        }
+
+        const outHeaders = { ...responseHeaders(upstream), ...extraHeaders }
+        outHeaders['content-type'] = outHeaders['content-type'] || 'application/json'
+        outHeaders['content-length'] = String(outBuf.length)
+        res.writeHead(upstream.status, outHeaders)
+        res.end(outBuf)
+        return
+      }
+
+      await streamResponse(res, upstream, method, extraHeaders)
+      if (upstream.ok) {
+        if (meta?.isImagePost && meta.ledgerId && activity) {
+          activity.update(meta.ledgerId, { status: 'succeeded' })
+        }
+        if (meta?.videoContentId && artifacts) {
+          void artifacts.archiveVideo(meta.videoContentId, client)
+        }
+      } else if (meta?.isTrackedSubmit) {
+        noteLedgerFailure(`http_${upstream.status}`, `Upstream returned HTTP ${upstream.status}`)
+      }
     } catch (error) {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted) {
+        noteLedgerFailure('client_aborted', '调用方在结果返回前断开连接', true)
+        return
+      }
+      noteLedgerFailure('tela_stream_failed', error?.message || 'Could not stream the Tela response')
       throw new CoreError('tela_stream_failed', 'Could not stream the Tela response', { status: 502, cause: error })
     } finally {
       res.off('close', abortOnClose)
@@ -960,7 +1317,7 @@ export function createServer({
       return
     }
     if (isCoreRoute) {
-      await handleCore(req, res, pathname)
+      await handleCore(req, res, pathname, url)
       return
     }
     if (isTaskRoute) {

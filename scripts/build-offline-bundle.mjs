@@ -3,7 +3,7 @@
 /// (green binary release) alongside Core sidecar and the Flutter desktop app.
 ///
 /// Usage:
-///   node scripts/build-offline-bundle.mjs [--variant cu134|cu128] [--tela-version 0.5.26]
+///   node scripts/build-offline-bundle.mjs [--variant cu134|cu128] [--tela-version 0.6.1]
 ///     [--engine-zip <path>] [--ffmpeg-dir <path>] [--skip-build] [--skip-zip] [--keep-staging]
 ///
 /// Model weights are NEVER bundled. Tela engine is BUSL-1.1 (redistribution
@@ -172,7 +172,7 @@ async function writeModelFolderSkeleton(modelDir) {
 function parseArgs(argv) {
   const options = {
     variant: '',
-    telaVersion: '0.5.26',
+    telaVersion: '0.6.1',
     engineZip: '',
     ffmpegDir: process.env.TELA_FFMPEG_DIR || '',
     skipBuild: false,
@@ -281,7 +281,8 @@ export async function main() {
   }
 
   // 1. Download official Tela archive + verify official SHA256SUMS.txt.
-  const localZip = options.engineZip || path.join(workDir, assetName)
+  const versionedAssetName = assetName.replace(/^tela-/, `tela-${options.telaVersion}-`)
+  const localZip = options.engineZip || path.join(workDir, versionedAssetName)
   if (!options.engineZip && (!fs.existsSync(localZip) || fs.statSync(localZip).size < 100 * 1024 * 1024)) {
     console.log(`==> Downloading ${assetName} (~485 MB)`)
     await downloadFile(engineReleaseUrl(options.telaVersion, assetName), localZip)
@@ -343,6 +344,14 @@ export async function main() {
     await fsp.rename(stagingDir, `${stagingDir}.prev-${Date.now()}`)
   }
   await fsp.cp(flutterRelease, stagingDir, { recursive: true })
+  // Strip any local runtime state left in Release from running the built app
+  // directly. Never touch `data/` — that is Flutter's own AOT bundle.
+  for (const runtimeEntry of ['cache', 'core-data', 'config.json', 'logs']) {
+    await fsp.rm(path.join(stagingDir, runtimeEntry), { recursive: true, force: true })
+  }
+  for (const ioDir of ['input', 'output']) {
+    await fsp.rm(path.join(stagingDir, ioDir), { recursive: true, force: true })
+  }
   const buildExe = path.join(stagingDir, 'TelaCore.exe')
   const appExe = path.join(stagingDir, 'Tela Core.exe')
   if (fs.existsSync(buildExe)) {
@@ -354,6 +363,7 @@ export async function main() {
 
   await fsp.mkdir(path.join(stagingDir, 'core'), { recursive: true })
   await fsp.copyFile(sidecarExe, path.join(stagingDir, 'core', 'tela-core.exe'))
+  await fsp.cp(path.join(root, 'README.md'), path.join(stagingDir, 'README.md'))
   await fsp.cp(path.join(root, 'README.md'), path.join(stagingDir, 'README-core.md'))
   await fsp.cp(path.join(root, 'docs'), path.join(stagingDir, 'docs'), { recursive: true })
   await fsp.copyFile(path.join(root, 'LICENSE'), path.join(stagingDir, 'LICENSE'))

@@ -4,6 +4,8 @@ import path from 'node:path'
 import { CoreError } from '../errors.js'
 import { isPortableConfigPath } from './portable.js'
 import { EngineManager } from './engine.js'
+import { ActivityLedger } from './activity.js'
+import { ArtifactStore } from './artifacts.js'
 import { FeatureStore } from './features.js'
 import { RequestGate } from './gate.js'
 import { ModelRegistry } from './models.js'
@@ -62,6 +64,23 @@ export class TelaCoreV2 {
       logger,
       ...(spawnImpl ? { spawnImpl } : {}),
     })
+    this.activity = new ActivityLedger({
+      dataDir: config.core.dataDir,
+      logger,
+    })
+    this.artifacts = new ArtifactStore({
+      dataDir: config.core.dataDir,
+      fetchImpl,
+      logger,
+      onJobSnapshot: (jobView, meta = {}) => {
+        this.activity.applyVideoView(jobView, meta.activityId)
+      },
+    })
+    this.engine.onBeforeEngineStop = async (client) => {
+      if (!client?.baseUrl || this.engine.mode === 'external') return
+      await this.artifacts.harvest(client, { budgetMs: 12000 })
+      await this.artifacts.flush()
+    }
     this.server = createServer({
       config,
       engine: this.engine,
@@ -70,6 +89,8 @@ export class TelaCoreV2 {
       profiles: this.profiles,
       features: this.features,
       tasks: this.tasks,
+      artifacts: this.artifacts,
+      activity: this.activity,
       configPath,
       requestShutdown: () => {
         if (this.shutdownRequested) return
@@ -137,6 +158,8 @@ export class TelaCoreV2 {
     await this.tasks.init()
     await this.profiles.init()
     await this.features.init()
+    await this.artifacts.init()
+    await this.activity.init()
     const address = await listenHttp(this.server, port, host)
     this.host = host
     this.port = address.port
@@ -172,6 +195,10 @@ export class TelaCoreV2 {
     await this.engine.stop().catch((error) => {
       this.logger.warn(`[core] engine shutdown error: ${error.message}`)
     })
+    await Promise.all([
+      this.artifacts.drain(6000).catch(() => undefined),
+      this.activity.flush().catch(() => undefined),
+    ])
     this.stopping = false
   }
 }

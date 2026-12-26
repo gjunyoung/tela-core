@@ -27,6 +27,20 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+async function withTimeout(promise, ms) {
+  let timer
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`operation timed out after ${ms}ms`)), ms)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function connectHost(host) {
   if (!host || host === '0.0.0.0' || host === '::') return '127.0.0.1'
   return host
@@ -89,11 +103,14 @@ export class EngineManager {
     this.logs = []
     this.lastError = null
     this.stopping = false
+    this.onBeforeEngineStop = null
+    this._harvestedChild = null
     this.activePort = config.tela.port ?? null
     this.portFallbackInfo = null
     this.portConflict = null
     this.defaultRuntime = createRuntimeSpec({ startupArgs: config.tela.startupArgs || [] })
     this.activeRuntime = null
+    this.targetRuntime = null
     if (this.mode === 'external') {
       this.client = new TelaClient({
         baseUrl: config.tela.baseUrl,
@@ -245,6 +262,7 @@ export class EngineManager {
     this.runtimeApiKey = apiKey
     this.lastError = null
     this.status = 'starting'
+    this.targetRuntime = runtime
     this._log('info', `starting Tela serve: ${args.join(' ')}`)
     const child = this.spawnImpl(tela.exe, args, {
       env: { ...process.env, ...telaChildEnv(tela), TELA_API_KEY: apiKey },
@@ -262,6 +280,7 @@ export class EngineManager {
       this._log('info', `engine ready (${health.version || 'unknown version'})`)
       return { client, health }
     } catch (error) {
+      this.targetRuntime = null
       await this._stopChild().catch(() => undefined)
       if (error instanceof CoreError) throw error
       throw new CoreError('engine_start_failed', `Tela engine failed to start: ${error.message}`, {
@@ -339,6 +358,7 @@ export class EngineManager {
       }
     }
     const desired = this._desiredRuntime(runtime)
+    this.targetRuntime = desired
     const live = this._isLive()
     if (live && this.client && this.activeRuntime) {
       if (this.activeRuntime.key !== desired.key) {
@@ -371,14 +391,15 @@ export class EngineManager {
 
   /// Called only while holding the Core request gate exclusively. It drains
   /// the serve queue before stopping it so an A/B switch does not kill
-  /// requests Tela is still processing. Completed Tela video/image URL state
-  /// belongs to the old serve process and is not carried over.
+  /// requests Tela is still processing. Core harvests finished video/image
+  /// outputs into its local cache before the old process exits.
   async activateRuntime(runtime = null) {
     if (this.stopping) {
       throw new CoreError('engine_stopping', 'Tela Core is shutting down', { status: 503 })
     }
     if (this.mode === 'external') return this.ensure(runtime)
     const desired = this._desiredRuntime(runtime)
+    this.targetRuntime = desired
     const live = this._isLive()
     if (live && this.client) {
       if (this.activeRuntime && this.activeRuntime.key === desired.key) {
@@ -402,9 +423,23 @@ export class EngineManager {
     return client
   }
 
-  async _stopChild() {
+  async _stopChild({ skipHarvest = false } = {}) {
     const child = this.child
     if (!child) return
+    if (
+      !skipHarvest
+      && typeof this.onBeforeEngineStop === 'function'
+      && this.client
+      && this.status === 'ready'
+      && this._harvestedChild !== child
+    ) {
+      this._harvestedChild = child
+      try {
+        await withTimeout(Promise.resolve(this.onBeforeEngineStop(this.client)), 15000)
+      } catch (error) {
+        this._log('warn', `artifact relay harvest before stop skipped: ${error.message}`)
+      }
+    }
     this._log('info', 'stopping Tela engine')
     await new Promise((resolve) => {
       let done = false
@@ -431,7 +466,7 @@ export class EngineManager {
 
   async stop() {
     this.stopping = true
-    if (this.mode === 'managed') await this._stopChild()
+    if (this.mode === 'managed') await this._stopChild({ skipHarvest: true })
     this.client = this.mode === 'external'
       ? new TelaClient({
           baseUrl: this.config.tela.baseUrl,
@@ -441,6 +476,7 @@ export class EngineManager {
       : null
     this.status = this.mode === 'external' ? 'external' : 'stopped'
     this.activeRuntime = null
+    this.targetRuntime = null
     this.stopping = false
     this.activePort = this.config.tela.port ?? null
     this.portFallbackInfo = null

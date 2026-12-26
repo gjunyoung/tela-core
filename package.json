@@ -1,6 +1,6 @@
 {
   "name": "tela-core",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "license": "GPL-3.0-only",
   "type": "module",
   "description": "Unofficial local control plane, agent CLI and desktop manager for the sfumato-ai/tela inference engine.",
