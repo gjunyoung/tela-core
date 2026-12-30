@@ -1,6 +1,6 @@
 # Tela official capability coverage
 
-Target: Tela **v0.6.1** (`sfumato-ai/tela`) for the offline full bundle; minimum supported external version remains **v0.5.26**. Initially audited against v0.5.26 and smoke-verified against official v0.6.1 (no A/B HTTP surface breaking changes).
+Target: Tela **v0.6.2** (`sfumato-ai/tela`) for the offline full bundle; minimum supported external version remains **v0.5.26**. Initially audited against v0.5.26 and smoke-verified against official v0.6.2 (Server v2 replaces cpp-httplib with an async reactor; `/health` fields and media upload limits are unchanged, while `HEAD` is handled by Core via upstream `GET` probes and client disconnects cancel active image renders).
 
 Tela Core covers the two official capability surfaces without Tela Workbench concepts.
 

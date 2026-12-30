@@ -3,7 +3,7 @@
 /// (green binary release) alongside Core sidecar and the Flutter desktop app.
 ///
 /// Usage:
-///   node scripts/build-offline-bundle.mjs [--variant cu134|cu128] [--tela-version 0.6.1]
+///   node scripts/build-offline-bundle.mjs [--variant cu134|cu128] [--tela-version 0.6.2]
 ///     [--engine-zip <path>] [--ffmpeg-dir <path>] [--skip-build] [--skip-zip] [--keep-staging]
 ///
 /// Model weights are NEVER bundled. Tela engine is BUSL-1.1 (redistribution
@@ -172,7 +172,7 @@ async function writeModelFolderSkeleton(modelDir) {
 function parseArgs(argv) {
   const options = {
     variant: '',
-    telaVersion: '0.6.1',
+    telaVersion: '0.6.2',
     engineZip: '',
     ffmpegDir: process.env.TELA_FFMPEG_DIR || '',
     skipBuild: false,

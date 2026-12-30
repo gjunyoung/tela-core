@@ -239,29 +239,53 @@ function buildUpstreamHeaders(req, body, apiKey) {
 function responseHeaders(upstream) {
   const headers = {}
   upstream.headers.forEach((value, name) => {
-    if (HOP_BY_HOP.has(name) || name === 'content-encoding' || name === 'content-length') return
+    if (HOP_BY_HOP.has(name) || name === 'content-encoding') return
     headers[name] = value
   })
   return headers
 }
 
+/// Streams an upstream body to the client. Tela 0.6.2 (Server v2) serves
+/// non-blocking 64 KiB media streams and zero-thread SSE; if the downstream
+/// client disconnects while write() is backpressured, `drain` never fires, so
+/// the wait must also race `close`/`error` and cancel the upstream reader.
 async function streamResponse(res, upstream, method, extraHeaders = {}) {
   res.writeHead(upstream.status, upstream.statusText || undefined, { ...responseHeaders(upstream), ...extraHeaders })
   if (method === 'HEAD' || !upstream.body) {
+    try { await upstream.body?.cancel() } catch { /* ignore */ }
     res.end()
     return
   }
   const reader = upstream.body.getReader()
+  let closed = Boolean(res.writableEnded || res.destroyed)
+  const onClose = () => { closed = true }
+  res.on('close', onClose)
   try {
     for (;;) {
+      if (closed || res.writableEnded || res.destroyed) break
       const { value, done } = await reader.read()
-      if (done) break
-      if (!res.write(Buffer.from(value))) await new Promise((resolve) => res.once('drain', resolve))
+      if (done || closed || res.writableEnded || res.destroyed) break
+      if (!res.write(Buffer.from(value))) {
+        const canContinue = await new Promise((resolve) => {
+          const cleanup = () => {
+            res.off('drain', onDrain)
+            res.off('close', onStop)
+            res.off('error', onStop)
+          }
+          const onDrain = () => { cleanup(); resolve(true) }
+          const onStop = () => { cleanup(); resolve(false) }
+          res.once('drain', onDrain)
+          res.once('close', onStop)
+          res.once('error', onStop)
+        })
+        if (!canContinue) break
+      }
     }
   } finally {
+    res.off('close', onClose)
     try { await reader.cancel() } catch { /* stream already closed */ }
   }
-  res.end()
+  if (!res.writableEnded && !res.destroyed) res.end()
 }
 
 function streamLocalFile(req, res, filePath, contentType) {
@@ -455,11 +479,15 @@ export function createServer({
       return currentVideoProfileRuntime()
     }
     if (capability) return runtimeFromProfile(profiles.resolveForCapability(capability))
-    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/v1/videos')) {
-      // Headerless read-only video queries follow the active or in-flight target
+    if (
+      (req.method === 'GET' || req.method === 'HEAD')
+      && (url.pathname.startsWith('/v1/videos') || url.pathname.startsWith('/v1/images/'))
+    ) {
+      // Headerless read-only media queries follow the active or in-flight target
       // engine. Falling back to defaultProfileRuntime() here would pick e.g. the
       // image.generate profile while a video engine is starting and bounce the
-      // engine back and forth, starving video jobs.
+      // engine back and forth, starving jobs. Cached completed artifacts are
+      // already served locally before this point.
       return engine.activeRuntime || engine.targetRuntime || null
     }
     return engine.activeRuntime || defaultProfileRuntime()
@@ -1160,12 +1188,22 @@ export function createServer({
         })
       }
     }
+    // Tela 0.6.2 (Server v2) match_route only handles GET/POST/DELETE/OPTIONS
+    // and rejects HEAD with 404/405. Answer HEAD from Core using a GET upstream
+    // probe so callers still get status + exact Content-Length without the body.
+    const upstreamMethod = method === 'HEAD' ? 'GET' : method
+    const upstreamHeaders = { ...headers }
+    if (method === 'HEAD') {
+      for (const key of Object.keys(upstreamHeaders)) {
+        if (key.toLowerCase() === 'content-length') delete upstreamHeaders[key]
+      }
+    }
     let upstream
     try {
       upstream = await fetchImpl(`${client.baseUrl}${url.pathname}${url.search}`, {
-        method,
-        headers,
-        ...(body !== undefined ? { body } : {}),
+        method: upstreamMethod,
+        headers: upstreamHeaders,
+        ...(body !== undefined && method !== 'HEAD' ? { body } : {}),
         signal: controller.signal,
         redirect: 'manual',
       })
@@ -1260,6 +1298,11 @@ export function createServer({
         outHeaders['content-length'] = String(outBuf.length)
         res.writeHead(upstream.status, outHeaders)
         res.end(outBuf)
+        return
+      }
+
+      if (method === 'HEAD') {
+        await streamResponse(res, upstream, 'HEAD', extraHeaders)
         return
       }
 

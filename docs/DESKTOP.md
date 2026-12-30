@@ -224,14 +224,14 @@ Use the `.cmd` wrapper if PowerShell's execution policy blocks `.ps1` scripts. T
 
 ### Offline full bundle with bundled Tela engine
 
-A prebuilt full offline bundle is published on [GitHub Releases](https://github.com/gjunyoung/tela-core/releases/latest) (`TelaCore-v0.5.0-win64-offline-full.zip` for v0.5.0 embeds Tela 0.6.1 `cu134` and `ffmpeg`/`ffprobe`) so end users can download the complete package directly without building locally.
+A prebuilt full offline bundle is published on [GitHub Releases](https://github.com/gjunyoung/tela-core/releases/latest) (`TelaCore-v0.5.1-win64-offline-full.zip` for v0.5.1 embeds Tela 0.6.2 `cu134` and `ffmpeg`/`ffprobe`) so end users can download the complete package directly without building locally.
 
 To build it locally yourself:
 
 ```powershell
 npm run build:offline
 # or explicitly:
-node scripts/build-offline-bundle.mjs --variant cu134 --tela-version 0.6.1
+node scripts/build-offline-bundle.mjs --variant cu134 --tela-version 0.6.2
 ```
 
 `scripts/build-offline-bundle.mjs`:

@@ -40,7 +40,7 @@ Official Tela route errors use Tela's own `error.code`/`error.message`/`error.ty
 
 ## Official A routes
 
-These paths have the same request and response semantics as the upstream Tela engine (bundled 0.6.1; external >= 0.5.26). Core does not wrap them in a Core job.
+These paths have the same request and response semantics as the upstream Tela engine (bundled 0.6.2; external >= 0.5.26). Core does not wrap them in a Core job.
 
 | Method and path | Notes |
 |---|---|
@@ -115,6 +115,8 @@ curl -H "Authorization: Bearer <core-token>" \
 When the selected managed runtime differs from the currently active engine runtime, Core waits for the exclusive request gate, drains Tela's queues, stops the old serve process and starts the new one before forwarding the request. That changes the Tela process boundary:
 
 > A runtime switch creates a new serve process. Before stopping the old process, Core harvests its completed videos and generated URL images into Core's local cache (`<dataDir>/artifacts`); `GET /v1/videos/{id}`, `GET /v1/videos/{id}/content` and `GET /v1/images/{id}/content` continue to serve cached finished outputs from Core even after the old process is gone (including while the gate is busy with CLI tasks). Remix source jobs are not portable across engines: a remix that would switch away from a live source runtime is rejected with `409 source_runtime_mismatch` instead of destroying the source video. Model changes inside the same runtime remain per-request and do not restart Tela.
+>
+> **Tela 0.6.2 (Server v2) compatibility notes**: upstream `tela serve` 0.6.2 no longer matches `HEAD` requests; Core answers `HEAD` by probing upstream with `GET` and returning status plus exact `Content-Length` with no body. Downstream client disconnects now cancel an active upstream image render (Server v2 `SyncCancelToken`); Core forwards that cancellation and records `canceled` (`client_aborted`) in the activity ledger. Core's streaming proxy cancels upstream readers immediately on client disconnect so non-blocking `/content` streams and `/events` SSE connections do not leak. Media upload routes (`images/generations`, `images/edits`, `videos`, `videos/{id}/remix`) keep the full `--max-body-mb` limit upstream, so base64/data-URI payloads are unaffected by Server v2's 64 KiB control-route body cap.
 
 ## Core control routes
 
@@ -456,6 +458,6 @@ An initial snapshot is sent, then one event per state change; the stream ends af
 | `tela-core task-cancel <id>` | `POST /v1/tasks/{id}/cancel` |
 | `tela-core task-events <id>` | `GET /v1/tasks/{id}/events` |
 
-The offline full bundle embeds official Tela 0.6.1; external engines require Tela >= 0.5.26. The official Tela 0.6.1 API reference is in [`docs/cli.md`](https://github.com/sfumato-ai/tela/blob/v0.6.1/docs/cli.md).
+The offline full bundle embeds official Tela 0.6.2; external engines require Tela >= 0.5.26. The official Tela 0.6.2 API reference is in [`docs/cli.md`](https://github.com/sfumato-ai/tela/blob/v0.6.2/docs/cli.md).
 
 For the desktop application and its lifecycle, see [DESKTOP.md](DESKTOP.md).

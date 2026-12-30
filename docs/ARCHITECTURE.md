@@ -104,7 +104,7 @@ Core server modules:
 - `src/v2/core.js` — wiring (including the `engine.onBeforeEngineStop` harvest hook; clean app shutdown skips harvest to preserve fast exit)
 - `src/v2/cli.js` — Core CLI
 - `src/tela-client.js` — shared HTTP client for Tela endpoints
-- `src/tela-version.js` — version parsing/probe (external minimum `>= 0.5.26`; offline bundle embeds `0.6.1`)
+- `src/tela-version.js` — version parsing/probe (external minimum `>= 0.5.26`; offline bundle embeds `0.6.2`)
 - `src/errors.js` — error types
 - `scripts/build-sidecar.mjs` — Node SEA sidecar build
 - `scripts/smoke-sidecar.mjs` — standalone sidecar serve/shutdown smoke test
@@ -262,7 +262,7 @@ Coverage includes:
 - Tela SSE parsing
 - Flutter Core API client, config connection, first-run config creation, native path-picker widget/channel behavior, app-owned Core process start/restart/stop, data-driven shell, navigation, task/log rendering
 
-Current automated counts: 86 Core tests (`npm test`) and 39 Flutter tests (`flutter test`). The official Tela 0.6.1 engine and the Node SEA sidecar have been smoke-tested on an RTX 5060 Ti 16 GB GPU (real `image gen` and `video text` on 0.6.1, `use_required` diagnostics, explicit-profile passthrough, and finished MP4/image retrieval from Core cache after a profile switch kills the originating engine).
+Current automated counts: 89 Core tests (`npm test`) and 39 Flutter tests (`flutter test`). The official Tela 0.6.2 engine and the Node SEA sidecar have been smoke-tested on an RTX 5060 Ti 16 GB GPU (real `image gen` and `video text` on 0.6.2, `use_required` diagnostics, explicit-profile passthrough, and finished MP4/image retrieval from Core cache after a profile switch kills the originating engine).
 
 The native Windows build has been verified with Flutter 3.50.3 and Visual Studio Build Tools 2022 17.14.47 on Windows 11 25H2: the release executable launched the first-run/management UI, started the bundled Core sidecar and a real managed Tela 0.5.26 engine, and stopped both when the window closed.
 
