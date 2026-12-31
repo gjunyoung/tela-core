@@ -4,9 +4,10 @@ import { createReadStream, statSync } from 'node:fs'
 import { CoreError, TelaError } from '../errors.js'
 import { loadV2Config, saveV2Config } from './config.js'
 import { applyCurrentLoras } from './lora-options.js'
+import { applyRequestCheckpoint } from './checkpoint-options.js'
 import { scanModelAssets } from './model-assets.js'
-import { createRuntimeSpec, runtimeFromProfile } from './runtime.js'
-import { mergeConfigPatch, publicConfig } from './settings.js'
+import { createRuntimeSpec, runtimeFromProfile as buildProfileRuntime } from './runtime.js'
+import { hotApplyConfig, mergeConfigPatch, publicConfig } from './settings.js'
 import { CORE_VERSION } from './version.js'
 
 const PUBLIC_SERVICE_PATHS = new Set(['/health', '/livez', '/readyz', '/metrics'])
@@ -184,7 +185,7 @@ function requestProfileUse(req) {
   return use
 }
 
-function inlineRuntimeFromJson(payload, label = 'Runtime configuration') {
+function inlineRuntimeFromJson(payload, label = 'Runtime configuration', modelsDir = '') {
   if (Array.isArray(payload)) payload = { startupArgs: payload }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new CoreError('invalid_runtime', `${label} must be a JSON object`, { status: 400 })
@@ -203,13 +204,14 @@ function inlineRuntimeFromJson(payload, label = 'Runtime configuration') {
       startupArgs: payload.startupArgs,
       name: payload.name,
       inline: true,
+      modelsDir,
     })
   } catch (error) {
     throw new CoreError('invalid_runtime', error.message, { status: 400, cause: error })
   }
 }
 
-function inlineRuntimeFromHeader(value) {
+function inlineRuntimeFromHeader(value, modelsDir = '') {
   let payload
   try {
     payload = JSON.parse(Buffer.from(value, 'base64url').toString('utf8') || '{}')
@@ -220,7 +222,7 @@ function inlineRuntimeFromHeader(value) {
       { status: 400 },
     )
   }
-  return inlineRuntimeFromJson(payload)
+  return inlineRuntimeFromJson(payload, undefined, modelsDir)
 }
 
 function buildUpstreamHeaders(req, body, apiKey) {
@@ -363,6 +365,10 @@ export function createServer({
     }
   }
 
+  function profileRuntime(profile) {
+    return buildProfileRuntime(profile, { modelsDir: config.tela.modelsDir || '' })
+  }
+
   function defaultProfileRuntime() {
     if (!profiles) return null
     const state = profiles.list()
@@ -370,7 +376,7 @@ export function createServer({
       || state.defaults['image.edit']
       || Object.values(state.defaults)[0]
     const profile = profileId ? state.profiles.find((item) => item.id === profileId) : null
-    return profile ? runtimeFromProfile(profile) : null
+    return profile ? profileRuntime(profile) : null
   }
 
   /// A remix operation can run without a dedicated video.remix profile.
@@ -391,13 +397,13 @@ export function createServer({
       if (!profileId) continue
       const profile = byId.get(profileId)
       if (profile && profile.uses.some((item) => VIDEO_PROFILE_USES.has(item))) {
-        return runtimeFromProfile(profile)
+        return profileRuntime(profile)
       }
     }
     const profile = state.profiles.find((item) =>
       item.uses.some((use) => VIDEO_PROFILE_USES.has(use)),
     )
-    return profile ? runtimeFromProfile(profile) : null
+    return profile ? profileRuntime(profile) : null
   }
 
   function featureDisabled(feature) {
@@ -446,7 +452,7 @@ export function createServer({
           { status: 400 },
         )
       }
-      return inlineRuntimeFromHeader(runtimeHeader)
+      return inlineRuntimeFromHeader(runtimeHeader, config.tela.modelsDir || '')
     }
     if (profileHeader !== null) {
       if (!profiles) {
@@ -456,7 +462,7 @@ export function createServer({
       if (!profileId) {
         throw new CoreError('invalid_profile', 'X-Tela-Core-Profile must name a profile', { status: 400 })
       }
-      return runtimeFromProfile(profiles.get(profileId))
+      return profileRuntime(profiles.get(profileId))
     }
     if (!profiles || engine.mode === 'external') return null
     if (req.method === 'POST' && url.pathname === '/v1/videos') {
@@ -468,17 +474,17 @@ export function createServer({
           { status: 400 },
         )
       }
-      return runtimeFromProfile(profiles.resolveForCapability(use))
+      return profileRuntime(profiles.resolveForCapability(use))
     }
     const capability = capabilityForRequest(req.method || 'GET', url.pathname)
     if (capability === 'video.remix') {
       if (profiles.getDefaults()['video.remix']) {
-        return runtimeFromProfile(profiles.resolveForCapability('video.remix'))
+        return profileRuntime(profiles.resolveForCapability('video.remix'))
       }
       if (engine.activeRuntime) return engine.activeRuntime
       return currentVideoProfileRuntime()
     }
-    if (capability) return runtimeFromProfile(profiles.resolveForCapability(capability))
+    if (capability) return profileRuntime(profiles.resolveForCapability(capability))
     if (
       (req.method === 'GET' || req.method === 'HEAD')
       && (url.pathname.startsWith('/v1/videos') || url.pathname.startsWith('/v1/images/'))
@@ -506,14 +512,19 @@ export function createServer({
       if (typeof payload.profileId !== 'string' || !payload.profileId.trim()) {
         throw new CoreError('invalid_profile', 'profileId must be a profile id', { status: 400 })
       }
-      return runtimeFromProfile(profiles.get(payload.profileId.trim()))
+      return profileRuntime(profiles.get(payload.profileId.trim()))
     }
     if (hasArgs) {
       if (!Array.isArray(payload.startupArgs)) {
         throw new CoreError('invalid_runtime', 'startupArgs must be an array of official serve arguments', { status: 400 })
       }
       try {
-        return createRuntimeSpec({ startupArgs: payload.startupArgs, name: 'Engine start', inline: true })
+        return createRuntimeSpec({
+          startupArgs: payload.startupArgs,
+          name: 'Engine start',
+          inline: true,
+          modelsDir: config.tela.modelsDir || '',
+        })
       } catch (error) {
         throw new CoreError('invalid_runtime', error.message, { status: 400, cause: error })
       }
@@ -548,7 +559,7 @@ export function createServer({
         { status: 409 },
       )
     }
-    return runtimeFromProfile(profile)
+    return profileRuntime(profile)
   }
 
   function runtimeForTaskPayload(payload) {
@@ -581,7 +592,7 @@ export function createServer({
     }
     if (runtimeProvided) {
       try {
-        return inlineRuntimeFromJson(payload.runtime, 'Task runtime')
+        return inlineRuntimeFromJson(payload.runtime, 'Task runtime', config.tela.modelsDir || '')
       } catch (error) {
         throw new CoreError('invalid_task', error.message, { status: 400, cause: error })
       }
@@ -593,12 +604,12 @@ export function createServer({
       if (!profiles) {
         throw new CoreError('profiles_unavailable', 'Core profile support is not enabled', { status: 503 })
       }
-      return runtimeFromProfile(profiles.get(payload.profileId.trim()))
+      return profileRuntime(profiles.get(payload.profileId.trim()))
     }
     if (hasRuntime || hasProfile) return null
     if (!profiles) return null
     const defaultId = profiles.getDefaults().render
-    return defaultId ? runtimeFromProfile(profiles.get(defaultId)) : null
+    return defaultId ? profileRuntime(profiles.get(defaultId)) : null
   }
 
   async function configState() {
@@ -727,10 +738,20 @@ export function createServer({
       const state = await configState()
       const next = mergeConfigPatch(state.config, payload, { configPath })
       await saveV2Config(configPath, next)
-      const restartRequired = JSON.stringify(next) !== JSON.stringify(config)
+      const { appliedFields, restartRequired } = hotApplyConfig(config, next)
+      if ((appliedFields.includes('tela.startupArgs') || appliedFields.includes('tela.modelsDir')) && engine) {
+        engine.defaultRuntime = createRuntimeSpec({
+          startupArgs: config.tela.startupArgs || [],
+          modelsDir: config.tela.modelsDir || '',
+        })
+      }
+      if ((appliedFields.includes('tela.baseUrl') || appliedFields.includes('tela.apiKey')) && engine?.mode === 'external') {
+        engine.refreshExternalClient?.()
+      }
       sendJson(res, 200, {
         ...publicConfig(next, configPath),
         restartRequired,
+        appliedFields,
       })
       return
     }
@@ -1164,6 +1185,15 @@ export function createServer({
   async function proxyOfficialUngated(req, res, url, runtime, meta = null) {
     const method = req.method || 'GET'
     let body = await readBody(req, config.server.maxBodyBytes)
+    if (runtime && runtime.checkpoint) {
+      body = applyRequestCheckpoint({
+        method,
+        pathname: url.pathname,
+        contentType: String(req.headers['content-type'] || ''),
+        body,
+        checkpoint: runtime.checkpoint,
+      })
+    }
     if (runtime && Array.isArray(runtime.loras) && runtime.loras.length > 0) {
       body = applyCurrentLoras({
         method,

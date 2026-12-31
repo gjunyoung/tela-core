@@ -313,4 +313,33 @@ void main() {
       expect(connection.configPath, file.path);
     },
   );
+
+  test('defaultConfigPath uses private portable config only when installer marker exists', () async {
+    final root = await Directory.systemTemp.createTemp('tela-core-cfg-roots-');
+    addTearDown(() => root.delete(recursive: true));
+    final homeDir = '${root.path}${Platform.pathSeparator}home';
+    final legacyDir = Directory(
+      '$homeDir${Platform.pathSeparator}.tela${Platform.pathSeparator}core',
+    );
+    await legacyDir.create(recursive: true);
+    final legacyFile = File('${legacyDir.path}${Platform.pathSeparator}config.json');
+    await legacyFile.writeAsString('{}');
+
+    final bundleRoot = '${root.path}${Platform.pathSeparator}app';
+    await Directory(bundleRoot).create();
+    final expectedPrivate = '$bundleRoot${Platform.pathSeparator}config.json';
+
+    expect(
+      CoreConnection.defaultConfigPath(bundleRoot: bundleRoot, homeDir: homeDir),
+      legacyFile.path,
+      reason: 'portable ZIP and dev runs keep legacy fallback',
+    );
+
+    await File('$bundleRoot${Platform.pathSeparator}installed.ini').writeAsString('[TelaCore]\n');
+    expect(
+      CoreConnection.defaultConfigPath(bundleRoot: bundleRoot, homeDir: homeDir),
+      expectedPrivate,
+      reason: 'installer instances own private portable config even before wizard runs',
+    );
+  });
 }

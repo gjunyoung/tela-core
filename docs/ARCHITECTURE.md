@@ -63,7 +63,7 @@ The current LoRA stack is stored separately in `core.dataDir/loras.json`. It is 
 
 ### Runtime specification
 
-`src/v2/runtime.js` converts a profile or an inline startup-args list into a runtime specification with a SHA-256 fingerprint of `startupArgs`. Two profiles with identical startup args share the fingerprint and can reuse the same managed engine; profile metadata is used for display and task records.
+`src/v2/runtime.js` converts a profile or an inline startup-args list into a runtime specification with a SHA-256 fingerprint over its process-level startup flags. When `tela.modelsDir` is set and `--checkpoint` (or `--model`) resolves to an existing `.safetensors` file directly inside `<modelsDir>/diffusion_models/` (top level, bare filename addressable by Tela's HTTP `model` field), `splitHotSwappableCheckpoint` removes it from `runtime.startupArgs`, stores it on `runtime.checkpoint`, and fingerprints the remaining startup flags plus a fixed request-checkpoint marker. Profiles that differ only in such a checkpoint therefore share one fingerprint and the same live `tela serve` process. Startup-level flags (`--quant`, `--text-encoder`, `--preset`, etc., which Tela rejects over HTTP) and checkpoints in non-standard or nested folders (`checkpoints/`, `unet/`, subfolders) stay in `startupArgs` and still drive process switches. Profile `startupArgs` in storage are never mutated, so B `render` tasks re-attach `runtime.checkpoint` in `TaskManager.enqueue`.
 
 ### Request-level selection
 
@@ -133,9 +133,9 @@ Engine startup is lazy. For managed mode Core:
 1. checks `tela.exe` and probes `--version`,
 2. rejects Tela < 0.5.26,
 3. rejects an occupied engine port,
-4. starts one `tela serve` with Core-managed flags and runtime `startupArgs`,
+4. starts one `tela serve` with Core-managed flags, runtime `startupArgs` and (when `runtime.checkpoint` is set) `--checkpoint <modelsDir>/diffusion_models/<checkpoint>` so the initial weights preload,
 5. waits for `/health` and validates the version,
-6. reuses the process while the requested runtime fingerprint matches.
+6. reuses the process while the requested runtime fingerprint matches (`engine._desiredRuntime` re-applies current `modelsDir` when normalizing a runtime spec).
 
 Engine startup does not require a saved profile. With no explicit runtime and no current profile selected, Core starts `tela serve` from its config-level `tela.startupArgs` and applies `--start-free` when configured. This lets Tela run idle before any model configuration exists; per-use request routing remains unconfigured until the user assigns a current profile.
 
@@ -143,7 +143,7 @@ Core-managed flags are `--listen`, `--port`, `--api-key`, `--api-key-file`, `--m
 
 Managed `serve` and CLI task processes also receive `TELA_CACHE` and `TELA_SPILL_DIR` from `tela.cacheDir`; an empty or omitted cache directory defaults to `<Tela install dir>/cache`, mirroring Tela Workbench. This keeps Tela's derived weights and spill shards off the user-profile drive.
 
-Model changes within one runtime use the official per-request `model` field and do not restart the serve process. Changing the runtime profile may restart it as described above.
+Model changes within one process runtime use the official per-request `model` field (or Core's profile-checkpoint injection on fresh generation POSTs) and do not restart the serve process; Tela 0.6.2 applies `tela_set(reset=on, ...)` internally when effective options change. Changing HTTP-denied startup flags (`quant`, `text-encoder`, `preset`, etc.) or falling back to non-standard checkpoint folders restarts it as described above.
 
 External mode points Core at an existing Tela server. Core never stops an external engine and never changes its startup configuration. B `render` profiles still supply CLI flags because B tasks use `tela.exe` directly.
 
@@ -153,8 +153,8 @@ For `/v1/*`, `/free` and service routes:
 
 1. Core handles auth (protected routes only).
 2. Core determines the requested runtime from extension headers, endpoint uses, the use header (managed video) or the active engine.
-3. The request obtains a shared `RequestGate` slot. If a managed runtime switch is needed, the request releases the shared slot, obtains the exclusive slot, drains/restarts Tela, then retries the shared acquisition.
-4. Core buffers the request body within `server.maxBodyBytes`; Tela requires `Content-Length` on POST. On image/video generation routes, Core also appends the current LoRA stack to the request `options`.
+3. The request obtains a shared `RequestGate` slot. If a managed runtime process fingerprint switch is needed, the request releases the shared slot, obtains the exclusive slot, drains/restarts Tela, then retries the shared acquisition. Hot-swappable checkpoint changes have an identical fingerprint and take the shared-slot fast path without exclusive drain.
+4. Core buffers the request body within `server.maxBodyBytes`; Tela requires `Content-Length` on POST. On fresh image/video generation routes (`images/generations`, `images/edits`, `videos` — not `remix`) Core injects `runtime.checkpoint` as top-level `model` when the caller did not supply a non-empty `model` (JSON and multipart supported); on generation routes Core also appends the current LoRA stack to `options`.
 5. Core ensures the engine is available, replaces Core auth with the engine key and forwards the official path/query.
 6. Response status/headers/body are streamed back, including SSE.
 7. The shared gate slot is released.
@@ -202,7 +202,7 @@ All B commands are exclusive, including `pull` and `doctor`.
 - `profiles.json` is written atomically via the Core config writer.
 - `loras.json` stores the current global LoRA stack.
 - `tasks.json` stores tasks including `profileId`/`startupArgs` and capped logs.
-- Config API merges partial updates into the latest stored config, validates with the same schema, and reports `restartRequired`.
+- Config API merges partial updates into the latest stored config, validates with the same schema, hot-applies non-socket fields in place into the live config object (preserving identity for `EngineManager`/`TaskManager`), and reports `appliedFields` plus `restartRequired` (true only for deferred socket/topology fields such as `server.host/port/token`, `core.dataDir`, `tela.mode/host/port`).
 - Config and profile secrets are not returned in clear text; profile startup args are returned because they are model configuration, not credentials.
 - First-run desktop setup writes config by invoking Core's own `init`, so the CLI and UI produce the same schema and token rules.
 

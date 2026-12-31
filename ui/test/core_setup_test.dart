@@ -97,7 +97,7 @@ void main() {
       });
       await manager.start();
       final status = await api.fetchStatus();
-      expect(status.version, '0.5.1');
+      expect(status.version, '0.6.0');
       await manager.stop();
       await expectLater(api.fetchStatus(), throwsA(isA<CoreApiException>()));
     },

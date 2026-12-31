@@ -1244,6 +1244,22 @@ void main() {
     );
     expect(inputDirText, findsOneWidget);
     expect(outputDirText, findsOneWidget);
+
+    // Desktop integration card: close-to-tray default on, auto-start toggle,
+    // and check-update button.
+    final closeTraySwitch = find.byKey(const Key('close-to-tray-toggle'));
+    final autoStartSwitch = find.byKey(const Key('auto-start-toggle'));
+    await tester.ensureVisible(closeTraySwitch);
+    await tester.pumpAndSettle();
+    expect(find.text('桌面与启动'), findsOneWidget);
+    expect(tester.widget<Switch>(closeTraySwitch).value, isTrue);
+    await tester.tap(closeTraySwitch);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(closeTraySwitch).value, isFalse);
+    await tester.ensureVisible(autoStartSwitch);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('check-update-button')), findsOneWidget);
+
     await tester.ensureVisible(inputDirText);
     await tester.pumpAndSettle();
     await tester.enterText(inputDirText, 'D:/Agent/Input');

@@ -236,6 +236,9 @@ export class TaskManager {
         throw new CoreError('invalid_task', 'Profile startup args must be an array of strings', { status: 400 })
       }
       startupArgs = [...runtime.startupArgs]
+      if (typeof runtime.checkpoint === 'string' && runtime.checkpoint.trim()) {
+        startupArgs.push('--checkpoint', runtime.checkpoint)
+      }
       if (Array.isArray(runtime.loras)) {
         for (const lora of runtime.loras) {
           startupArgs.push('--lora', formatLoraSpec(lora))

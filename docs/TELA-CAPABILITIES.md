@@ -24,7 +24,7 @@ Tela Core covers the two official capability surfaces without Tela Workbench con
 | `GET /v1/videos/{id}/content` | Proxied |
 | `DELETE /v1/videos/{id}` | Proxied |
 | Per-request `model` switching | Passed through; model changes within a runtime do not restart serve |
-| Profile runtime switching | Core-managed named profiles and one-off runtime headers; switching may restart serve and drops process-local state |
+| Profile runtime switching | Core-managed named profiles and one-off runtime headers. A profile `--checkpoint` pointing directly inside `<modelsDir>/diffusion_models/` is removed from the serve process fingerprint and injected as top-level `model` on fresh generation POSTs (caller `model` wins; `remix` inherits source model), so checkpoint-only switches reuse the same serve process and Tela reloads weights in-process via `tela_set`. Checkpoints in other/nested folders or changes to HTTP-denied startup flags (`quant`, `text-encoder`, `preset`, etc.) keep the process-switch fallback |
 | `--start-free`, `--idle-unload-seconds`, `--models`, `--work-dir`, `--allow-local-paths` | Configurable engine lifecycle flags |
 | Extra `tela serve` flags | `tela.startupArgs` and profile `startupArgs` (Core-owned lifecycle flags excepted) |
 | Engine API authentication | Managed engine key injected by Core |
@@ -45,7 +45,7 @@ Official schema details such as structured refs, `input_reference`, storyboard `
 - No profile registration is required for a one-off runtime.
 - Profiles/uses/current profiles are editable through Core HTTP APIs and the desktop UI.
 - Client runtime headers, use-based selection and profile selection work only for managed engines; external Tela keeps its own startup configuration.
-- Core cannot change all serve startup flags per request; text encoder/VAE/quant-style startup settings are handled by the runtime profile mechanism. Switching runtime means a new serve process.
+- Core cannot change all serve startup flags per request; Tela HTTP denies `quant`, `text-encoder`, `preset`, etc. (`HttpMode::deny`). Those flags and non-standard checkpoint paths use the process-switch runtime mechanism; top-level `diffusion_models/` checkpoints are hot-swapped per request without restarting serve.
 - The profile editor's main form exposes only model, text-encoder and a custom `--knots` Sigma field. Installed model components are scanned from the configured model directory. LoRA is no longer edited inside a profile in the desktop UI: a separate current LoRA selector on the model-config page stores a global LoRA stack and Core injects it into image/video request `options`; no Tela restart is needed. LoRA supports per-request switching in Tela (`--lora`), while text encoder, VAE, quant and preset remain startup-level flags.
 
 ## B — Tela CLI-only capabilities

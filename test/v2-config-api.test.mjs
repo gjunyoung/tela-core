@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { TelaCoreV2 } from '../src/v2/core.js'
@@ -113,11 +113,14 @@ test('v2 Core config API redacts secrets, persists partial updates and reports r
   })
   assert.equal(patch.status, 200)
   const patched = await patch.json()
-  assert.equal(patched.restartRequired, true)
+  assert.equal(patched.restartRequired, false)
+  assert.deepEqual(patched.appliedFields, ['server.maxBodyBytes', 'tela.healthTimeoutMs'])
   assert.equal(patched.config.server.maxBodyBytes, 1024 * 1024)
   assert.equal(patched.config.tela.healthTimeoutMs, 777)
   assert.equal(patched.config.server.token, null)
   assert.equal(patched.config.tela.apiKey, null)
+  assert.equal(core.config.server.maxBodyBytes, 1024 * 1024)
+  assert.equal(core.engine.config.tela.healthTimeoutMs, 777)
 
   const second = await fetch(`${core.url}/v1/core/config`, {
     method: 'PUT',
@@ -126,13 +129,26 @@ test('v2 Core config API redacts secrets, persists partial updates and reports r
   })
   assert.equal(second.status, 200)
   const secondPayload = await second.json()
-  assert.equal(secondPayload.restartRequired, true)
+  assert.equal(secondPayload.restartRequired, false)
   assert.equal(secondPayload.secrets.telaApiKey, true)
   assert.equal(secondPayload.config.tela.apiKey, null)
+  assert.equal(core.engine.client.apiKey, 'replacement-key')
+
+  const socketPatch = await fetch(`${core.url}/v1/core/config`, {
+    method: 'PUT',
+    headers: { ...AUTH, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ server: { port: core.port + 1 } }),
+  })
+  assert.equal(socketPatch.status, 200)
+  const socketPayload = await socketPatch.json()
+  assert.equal(socketPayload.restartRequired, true)
+  assert.deepEqual(socketPayload.appliedFields, [])
+  assert.equal(core.config.server.port, 0)
 
   const persisted = await loadV2Config(configPath)
   assert.equal(persisted.server.token, 'core-token')
   assert.equal(persisted.server.maxBodyBytes, 1024 * 1024)
+  assert.equal(persisted.server.port, core.port + 1)
   assert.equal(persisted.tela.healthTimeoutMs, 777)
   assert.equal(persisted.tela.apiKey, 'replacement-key')
 
@@ -150,6 +166,49 @@ test('v2 Core config API redacts secrets, persists partial updates and reports r
   assert.equal(invalid.status, 400)
   assert.equal((await invalid.json()).error.code, 'invalid_config')
   assert.equal(await readFile(configPath, 'utf8'), beforeInvalid)
+})
+
+test('v2 config hot-applies modelsDir so model-assets scan updates without Core restart', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'tela-core-modelsdir-hot-'))
+  const modelsA = path.join(root, 'models-a')
+  const modelsB = path.join(root, 'models-b')
+  await mkdir(modelsA, { recursive: true })
+  await mkdir(path.join(modelsA, 'diffusion_models'), { recursive: true })
+  await writeFile(path.join(modelsA, 'diffusion_models', 'a.safetensors'), 'a')
+  await mkdir(path.join(modelsB, 'checkpoints', 'sub'), { recursive: true })
+  await mkdir(path.join(modelsB, 'unet'), { recursive: true })
+  await writeFile(path.join(modelsB, 'checkpoints', 'sub', 'ckpt.safetensors'), 'ckpt')
+  await writeFile(path.join(modelsB, 'unet', 'dit.safetensors'), 'dit')
+  await writeFile(path.join(modelsB, 'checkpoints', 'ignore.gguf'), 'gguf')
+  const configPath = path.join(root, 'config.json')
+  const initial = makeConfig(root)
+  await saveV2Config(configPath, initial)
+  const config = await loadV2Config(configPath)
+  config.tela.modelsDir = modelsA
+  await saveV2Config(configPath, config)
+  const core = new TelaCoreV2({ config: await loadV2Config(configPath), configPath, logger: noopLogger })
+  await core.start({ port: 0, host: '127.0.0.1' })
+  t.after(async () => {
+    await core.stop().catch(() => undefined)
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const before = await (await fetch(`${core.url}/v1/core/model-assets`, { headers: AUTH })).json()
+  assert.deepEqual(before.models.map((m) => m.name), ['a.safetensors'])
+
+  const put = await fetch(`${core.url}/v1/core/config`, {
+    method: 'PUT',
+    headers: { ...AUTH, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tela: { modelsDir: modelsB } }),
+  })
+  assert.equal(put.status, 200)
+  const putBody = await put.json()
+  assert.equal(putBody.restartRequired, false)
+  assert.ok(putBody.appliedFields.includes('tela.modelsDir'))
+
+  const after = await (await fetch(`${core.url}/v1/core/model-assets`, { headers: AUTH })).json()
+  assert.equal(after.modelsDir, modelsB)
+  assert.deepEqual(after.models.map((m) => m.name).sort(), ['dit.safetensors', 'sub/ckpt.safetensors'])
 })
 
 test('v2 Core shutdown endpoint requires auth and stops the Core server', async (t) => {

@@ -8,6 +8,7 @@ import { assertTelaVersionSupported, probeTelaVersion } from '../tela-version.js
 import { resourceStartupArgs, stripResourceFlags } from './config.js'
 import { createRuntimeSpec } from './runtime.js'
 import { resolveModelFileReferences } from './model-assets.js'
+import { checkpointServeLaunchPath } from './checkpoint-options.js'
 import { telaChildEnv } from './tela-cache.js'
 import { bundledTelaExePath, resolvePortableRootDir } from './portable.js'
 
@@ -108,7 +109,10 @@ export class EngineManager {
     this.activePort = config.tela.port ?? null
     this.portFallbackInfo = null
     this.portConflict = null
-    this.defaultRuntime = createRuntimeSpec({ startupArgs: config.tela.startupArgs || [] })
+    this.defaultRuntime = createRuntimeSpec({
+      startupArgs: config.tela.startupArgs || [],
+      modelsDir: config.tela.modelsDir || '',
+    })
     this.activeRuntime = null
     this.targetRuntime = null
     if (this.mode === 'external') {
@@ -143,6 +147,9 @@ export class EngineManager {
     if (tela.idleUnloadSeconds > 0) args.push('--idle-unload-seconds', String(tela.idleUnloadSeconds))
     if (tela.allowLocalPaths) args.push('--allow-local-paths')
     if (tela.workDir) args.push('--work-dir', tela.workDir)
+    if (runtime.checkpoint && tela.modelsDir) {
+      args.push('--checkpoint', checkpointServeLaunchPath(runtime.checkpoint, tela.modelsDir))
+    }
     args.push(...resolveModelFileReferences(stripResourceFlags(runtime.startupArgs), tela.modelsDir))
     args.push(...resourceStartupArgs(tela))
     return args
@@ -301,7 +308,7 @@ export class EngineManager {
 
   _desiredRuntime(runtime) {
     if (!runtime) return this.activeRuntime || this.defaultRuntime
-    return createRuntimeSpec(runtime)
+    return createRuntimeSpec({ ...runtime, modelsDir: this.config.tela.modelsDir || '' })
   }
 
   /// True when the managed engine is already running with the requested
@@ -481,6 +488,16 @@ export class EngineManager {
     this.activePort = this.config.tela.port ?? null
     this.portFallbackInfo = null
     this.portConflict = null
+  }
+
+  refreshExternalClient() {
+    if (this.mode !== 'external') return
+    this.client = new TelaClient({
+      baseUrl: this.config.tela.baseUrl,
+      apiKey: this.config.tela.apiKey || '',
+      fetchImpl: this.fetchImpl,
+    })
+    this.status = 'external'
   }
 
   async health() {

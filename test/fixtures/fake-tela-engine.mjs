@@ -32,6 +32,28 @@ async function discard(req) {
   }
 }
 
+async function readRawBody(req) {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  return Buffer.concat(chunks)
+}
+
+const captureFile = process.env.FAKE_TELA_CAPTURE_FILE || ''
+async function capture(req) {
+  const body = await readRawBody(req)
+  if (captureFile) {
+    const { appendFileSync } = await import('node:fs')
+    appendFileSync(captureFile, JSON.stringify({
+      pid: process.pid,
+      method: req.method,
+      path: (req.url || '').split('?')[0],
+      contentType: String(req.headers['content-type'] || ''),
+      bodyBase64: body.toString('base64'),
+    }) + '\n')
+  }
+  return body
+}
+
 const server = http.createServer((req, res) => {
   void handle(req, res).catch((error) => {
     res.writeHead(500, { 'Content-Type': 'application/json' })
@@ -66,13 +88,13 @@ async function handle(req, res) {
     return
   }
   if (req.method === 'POST' && url.pathname === '/v1/images/generations') {
-    await discard(req)
+    await capture(req)
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ data: [{ b64_json: PNG_1X1.toString('base64') }] }))
     return
   }
   if (req.method === 'POST' && url.pathname === '/v1/videos') {
-    await discard(req)
+    await capture(req)
     res.writeHead(202, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ id: 'vid_fake', object: 'video', status: 'queued' }))
     return
@@ -81,7 +103,7 @@ async function handle(req, res) {
     req.method === 'POST' &&
     /^\/v1\/videos\/[^/]+\/remix$/.test(url.pathname)
   ) {
-    await discard(req)
+    await capture(req)
     res.writeHead(202, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({
       id: 'vid_fake_remix',

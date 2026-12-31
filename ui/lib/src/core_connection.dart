@@ -20,10 +20,20 @@ class CoreConnection {
   final String source;
   final bool hasToken;
 
-  static String defaultConfigPath() {
+  static String defaultConfigPath({String? bundleRoot, String? homeDir}) {
     final environment = Platform.environment;
-    final home = environment['USERPROFILE'] ?? environment['HOME'] ?? '';
-    final portableCandidate = p.join(portableRootDirectory(), 'config.json');
+    final home = homeDir ??
+        environment['USERPROFILE'] ??
+        environment['HOME'] ??
+        '';
+    final root = bundleRoot ?? portableRootDirectory();
+    final portableCandidate = p.join(root, 'config.json');
+    // Installer packages drop an `installed.ini` marker: installed instances
+    // always own a private portable config inside the install directory and
+    // never silently attach to ~/.tela/core/config.json from other installs.
+    if (File(p.join(root, 'installed.ini')).existsSync()) {
+      return portableCandidate;
+    }
     if (File(portableCandidate).existsSync()) return portableCandidate;
     final legacy = home.isEmpty
         ? '.tela/core/config.json'
@@ -34,16 +44,16 @@ class CoreConnection {
 
   /// Loads the current Core endpoint from environment overrides or the local
   /// Core config. Lookup order: explicit argument -> TELACORE_CONFIG ->
-  /// portable `<root>/config.json` -> legacy `~/.tela/core/config.json` ->
-  /// portable `<root>/config.json` (created by the first-run wizard).
-  factory CoreConnection.load({String? configPath}) {
+  /// installed marker `<root>/installed.ini` -> portable `<root>/config.json` ->
+  /// legacy `~/.tela/core/config.json` -> `<root>/config.json` (first-run wizard).
+  factory CoreConnection.load({String? configPath, String? bundleRoot}) {
     final environment = Platform.environment;
     final envConfig = environment['TELACORE_CONFIG'];
     final resolvedPath =
         configPath ??
         (envConfig != null && envConfig.trim().isNotEmpty
             ? p.absolute(envConfig.trim())
-            : defaultConfigPath());
+            : defaultConfigPath(bundleRoot: bundleRoot));
     String? fileUrl;
     String? fileToken;
     if (File(resolvedPath).existsSync()) {

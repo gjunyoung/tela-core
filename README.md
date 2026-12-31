@@ -1,6 +1,6 @@
 # Tela Core
 
-**Tela Core 0.5.1** is an unofficial community control plane, agent CLI and desktop management app for [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela). It wraps Tela's public CLI and HTTP APIs; it is not a Tela fork.
+**Tela Core 0.6.0** is an unofficial community control plane, agent CLI and desktop management app for [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela). It wraps Tela's public CLI and HTTP APIs; it is not a Tela fork.
 
 > **Unofficial project.** Tela is a project of ScrapeGraphAI Inc. (Sfumato AI). Tela Core is not affiliated with, sponsored by, or endorsed by Sfumato AI or the Tela project. The Tela name and T mark are used only to identify the upstream engine and do not imply endorsement. Tela is licensed separately under BUSL-1.1; Tela Core never bundles or redistributes model weights. Source checkouts, the npm CLI package and the standard desktop ZIP do not include the Tela engine; the **prebuilt offline full portable ZIP on GitHub Releases** (and the `npm run build:offline` script) bundles the official Tela release with its BUSL-1.1 license files intact, plus `ffmpeg`/`ffprobe`, so you only need to download and configure model weights.
 
@@ -64,15 +64,19 @@ If PowerShell blocks the `npm.ps1` shim, use `npm.cmd` for the commands below.
 
 ## Download — Windows desktop (recommended)
 
-**Just want it working out of the box? Download the Full Offline Bundle from GitHub Releases** — it embeds the official **Tela 0.6.2 engine (`cu134`)** and **`ffmpeg` / `ffprobe`**, plus the Flutter desktop GUI and the `tela-core` CLI sidecar. You do not need Node.js, Python, or a manual Tela installation — extract, run `Tela Core.exe`, and download & configure model weights in the built-in model download table.
+**Just want it working out of the box? Download the Windows Setup installer (or Full Offline ZIP) from GitHub Releases** — both embed the official **Tela 0.6.2 engine (`cu134`)** and **`ffmpeg` / `ffprobe`**, plus the Flutter desktop GUI and the `tela-core` CLI sidecar. You do not need Node.js, Python, or a manual Tela installation — install or extract, run `Tela Core`, and download & configure model weights in the built-in model download table.
 
-- **Full offline bundle (recommended, ~604 MiB)**:
-  [`TelaCore-v0.5.1-win64-offline-full.zip`](https://github.com/gjunyoung/tela-core/releases/download/v0.5.1/TelaCore-v0.5.1-win64-offline-full.zip)
-  - SHA-256: `D55A2315CCC230E249E99246E4F22A9D5F7A467C2590CEB7E306A1725055FC0E`
-  - Contains Core v0.5.1 + Tela engine 0.6.2 (`cu134`) + FFmpeg. Model weights are not included (GPU/VRAM tier links for China `hf-mirror` and global Hugging Face are built into the app).
+- **Windows Setup installer (easiest, ~563 MB)**:
+  [`TelaCore-Setup-v0.6.0-win64-offline.exe`](https://github.com/gjunyoung/tela-core/releases/download/v0.6.0/TelaCore-Setup-v0.6.0-win64-offline.exe)
+  - SHA-256: `EB6AD5E42690314612FF536BA6D1CA8046D0D98FB347FD32E2BF364AC13BFC45`
+  - Per-user install (no admin/UAC, installs to `%LOCALAPPDATA%\Programs\Tela Core`), keeps config/models/outputs on uninstall. Uses its own private `<installDir>\config.json` and data folders. Not code-signed yet, so Windows SmartScreen may show an unknown-publisher prompt.
+- **Full offline bundle (portable ZIP, ~604 MiB)**:
+  [`TelaCore-v0.6.0-win64-offline-full.zip`](https://github.com/gjunyoung/tela-core/releases/download/v0.6.0/TelaCore-v0.6.0-win64-offline-full.zip)
+  - SHA-256: `49C5917CC04967892EA3B808E2526EC606ECB2F2D46C2FA938A33BB46D7061EB`
+  - Contains Core v0.6.0 + Tela engine 0.6.2 (`cu134`) + FFmpeg. Model weights are not included (GPU/VRAM tier links for China `hf-mirror` and global Hugging Face are built into the app). Extract to any writable folder and run `Tela Core.exe`.
 - **Standard slim desktop ZIP (~65 MB, no Tela engine inside)**:
-  [`TelaCore-win64.zip`](https://github.com/gjunyoung/tela-core/releases/download/v0.5.1/TelaCore-win64.zip) — only choose this if you already have an official Tela executable installed.
-  - SHA-256: `4E54E7B4196746AF5D392C1F269AD030CCC02ED25DB7A8D4415AD75999402CD3`
+  [`TelaCore-win64.zip`](https://github.com/gjunyoung/tela-core/releases/download/v0.6.0/TelaCore-win64.zip) — only choose this if you already have an official Tela executable installed.
+  - SHA-256: `0677F8448A303FEBF7F114C5022AD1862B841BC4BD9B32DF1815663610389B33`
 - **Release page**: https://github.com/gjunyoung/tela-core/releases/latest
 
 ## Install from npm (Core CLI & service)
@@ -94,7 +98,7 @@ The npm package ships only `src/` (the Core HTTP control plane and the `tela-cor
 
 ## Quick Start — desktop
 
-**Recommended (no build required)**: download and extract [`TelaCore-v0.5.1-win64-offline-full.zip`](https://github.com/gjunyoung/tela-core/releases/download/v0.5.1/TelaCore-v0.5.1-win64-offline-full.zip) from [GitHub Releases](https://github.com/gjunyoung/tela-core/releases/latest) to any writable folder, then double-click `Tela Core.exe`. The setup wizard defaults to **「使用内置 Tela 引擎」** — you only need to download model files (Dashboard → 「模型下载」) and pick a default profile per task.
+**Recommended (no build required)**: download and run [`TelaCore-Setup-v0.6.0-win64-offline.exe`](https://github.com/gjunyoung/tela-core/releases/download/v0.6.0/TelaCore-Setup-v0.6.0-win64-offline.exe) from [GitHub Releases](https://github.com/gjunyoung/tela-core/releases/latest) (or extract the portable [`TelaCore-v0.6.0-win64-offline-full.zip`](https://github.com/gjunyoung/tela-core/releases/download/v0.6.0/TelaCore-v0.6.0-win64-offline-full.zip) to any writable folder), then double-click `Tela Core` / `Tela Core.exe`. The setup wizard defaults to **「使用内置 Tela 引擎」** — you only need to download model files (Dashboard → 「模型下载」) and pick a default profile per task.
 
 To build from source instead, build requirements and commands are in [docs/DESKTOP.md](docs/DESKTOP.md). In short:
 
@@ -108,13 +112,28 @@ flutter pub get
 flutter build windows --release
 ```
 
-The packaging wrapper `ui\tool\package_windows.cmd` adds the sidecar, copies docs/licenses and creates `dist\TelaCore-win64.zip` with `Tela Core.exe` at its root (no Tela engine inside). To build an **offline full portable package with the Tela engine embedded** yourself (same contents as `TelaCore-v0.5.1-win64-offline-full.zip` on Releases), run:
+The packaging wrapper `ui\tool\package_windows.cmd` adds the sidecar, copies docs/licenses and creates `dist\TelaCore-win64.zip` with `Tela Core.exe` at its root (no Tela engine inside). To build an **offline full portable package with the Tela engine embedded** yourself (same contents as `TelaCore-v0.6.0-win64-offline-full.zip` on Releases), run:
 
 ```powershell
 npm run build:offline
 ```
 
 It downloads the official pinned Tela release (`cu134`/`cu128` auto-selected via `nvidia-smi`, SHA-256 verified against `SHA256SUMS.txt`), embeds it under `engine\tela\` with BUSL-1.1 license files intact, bundles `ffmpeg.exe` / `ffprobe.exe` beside `tela.exe` (cached in `build\ffmpeg\`; seed with `--ffmpeg-dir <dir>` or `TELA_FFMPEG_DIR` on a fresh machine, GPL-3.0 notices included), builds sidecar + Flutter Release, and writes `dist\TelaCore-offline-<variant>-v<version>.zip`. See [docs/DESKTOP.md](docs/DESKTOP.md) for flags and layout.
+
+To build a **per-user Windows installer** (no admin/UAC needed, installs to `%LOCALAPPDATA%\Programs\Tela Core` by default, with Start Menu/desktop shortcuts and safe uninstall that keeps user config, models and outputs) from the same bundle with Tela engine embedded:
+
+```powershell
+npm run build:installer
+```
+
+It uses Inno Setup 6 (`ISCC.exe` resolved from `ISCC_PATH`, `build/tools/innosetup-6.7.4-runtime/`, or a standard Inno Setup 6 install) and writes `dist/TelaCore-Setup-v<version>-win64-offline.exe` plus `.sha256`. Prebuilt installers are attached to GitHub Releases alongside the portable ZIPs; they are not code-signed yet, so Windows SmartScreen may show an unknown-publisher prompt.
+
+Desktop extras built into the GUI and Core:
+- **System tray & startup**: minimize-to-tray on window close by default (toggleable in Settings → 「桌面与启动」), tray context menu with open/auto-start/quit, optional Windows startup launch directly into tray (HKCU Run, no admin), and single-instance-per-install (relaunching restores the existing window).
+- **Settings apply immediately**: changing model directory, engine flags or timeouts in Settings saves and hot-applies without restarting Core (model directory changes immediately refresh the dropdown scan; model folders scan `diffusion_models`, `checkpoints` and `unet` recursively for `.safetensors`). Only socket/topology fields (Core host/port/token, dataDir, mode, engine listen host/port) still offer a one-click 「重启服务」.
+- **Private config in installer mode**: installer builds drop an `installed.ini` marker so the installed GUI always uses `<installDir>\config.json` and portable data/model folders inside the install directory (never silently reusing `~/.tela/core/config.json`). Uninstall keeps `config.json`, `core-data/` and `model/` so reinstalling resumes where you left off.
+- **Restart-free main-model switching**: profiles whose `--checkpoint` is a top-level `.safetensors` directly under `<modelsDir>/diffusion_models/` have their checkpoint injected per request (`model` field on fresh generation POSTs) instead of the serve startup fingerprint, so switching main models or LoRA never restarts `tela serve` — Tela reloads weights in-process. Checkpoints in `checkpoints/`, `unet/` or nested subfolders automatically fall back to startup-argument process switching, and HTTP-restricted flags (`--quant`, `--text-encoder`, `--preset`) still restart serve when changed. Callers passing their own `model` override the profile checkpoint; Remix inherits its source model.
+- **Check for updates**: Settings → 「检查更新」 checks GitHub Releases and opens the download page in your browser.
 
 On first launch with no config, the app opens the setup wizard. It auto-detects installed Tela and model directories, defaults to **「使用内置 Tela 引擎」** when bundled, and writes config via Core's own `init` command. The app then starts Core and opens the main window.
 
@@ -184,7 +203,9 @@ Official clients use the normal request schema. When no runtime is supplied, Cor
 
 Client-supplied runtime configuration does not need to be registered. A one-off runtime is validated, used for that request, and discarded. Core profile/runtime headers and the video use header are stripped before forwarding to Tela. A profile can only be selected as the current profile for a use it declares.
 
-If the requested runtime differs from the active managed engine, Core:
+If the requested profile's `--checkpoint` points directly inside `<modelsDir>/diffusion_models/` (top level `.safetensors`), Core separates it from the serve process fingerprint and injects it as the top-level `model` field on fresh image/video generation requests (JSON and multipart). Switching between such checkpoints therefore **does not restart `tela serve`** — Tela reloads weights inside the same process; the caller's explicit `model` always wins, and Remix never gets profile checkpoint injection so it keeps inheriting the source job's model. LoRA already behaves the same way via request `options`.
+
+Only when the remaining process fingerprint changes (for example HTTP-restricted flags such as `--quant`, `--text-encoder` or `--preset`, or a checkpoint in another/nested folder such as `checkpoints/`) does Core switch processes:
 
 1. waits for the exclusive request gate,
 2. drains Tela's serve queues,
@@ -192,7 +213,7 @@ If the requested runtime differs from the active managed engine, Core:
 4. starts Tela with the new runtime,
 5. continues the request.
 
-A runtime switch creates a new Tela serve process. Before Core stops the old process, it harvests that engine's completed videos and generated URL-format images into Core's local cache (`<core.dataDir>/artifacts`); `GET /v1/videos/{id}`, `/v1/videos/{id}/content` and `/v1/images/{id}/content` keep serving cached finished results from Core afterwards, even while another profile is active or the exclusive gate is busy. Remix source jobs still belong to their owning serve process: a remix that would switch away from a live source runtime is rejected with `409 source_runtime_mismatch` instead of destroying the source video. Model changes within the same runtime continue to use official per-request model switching without restarting the engine. Live preview behavior is unchanged.
+A process-level runtime switch creates a new Tela serve process. Before Core stops the old process, it harvests that engine's completed videos and generated URL-format images into Core's local cache (`<core.dataDir>/artifacts`); `GET /v1/videos/{id}`, `/v1/videos/{id}/content` and `/v1/images/{id}/content` keep serving cached finished results from Core afterwards, even while another profile is active or the exclusive gate is busy. Remix source jobs still belong to their owning serve process: a remix that would switch away from a live source runtime is rejected with `409 source_runtime_mismatch` instead of destroying the source video. Model changes within the same process runtime (including hot-swapped profile checkpoints) do not restart the engine. Live preview behavior is unchanged.
 
 For B `render` tasks, Core applies the default `render` profile unless `profileId` or `runtime` is provided in the task. Flags supplied by the client win by flag name; other profile startup flags become defaults. See [docs/API.md](docs/API.md) for the exact merge rule.
 
@@ -338,8 +359,8 @@ npm run smoke:sidecar
 
 Current automated coverage includes:
 
-- Core: **86 tests** (`npm test`) — official A surface, auth, streaming, CORS; engine startup/reuse/version checks with and without profiles; 3-strike health probing (tolerating transient health-check timeouts without restarting a busy engine); nested-folder bare model filename resolution; bundled ffmpeg/ffprobe lookup and fallback; merging defaults (`PUT /v1/core/defaults` merge/null-clear/replace); task error formatting and exit codes; agent semantic CLI (`image`, `video`, `refmod`, `--profile` precheck, `video_job_lost` guidance, `input`/`output` handling, and end-to-end upscale through a real Core); render profile merging; config API and redaction; portable config and first-run paths; shutdown; sidecar/CLI lifecycle; `use_required` diagnostics and explicit-profile passthrough; cross-profile artifact harvest and cache retrieval; call ledger persistence/delivery paths; headerless video-read anti-ping-pong routing.
-- Flutter: **39 tests** — Core API client and error parsing, profile use tags and editor behavior, profile startup-argument parsing for LoRA/custom sigma, dashboard layout, config-based connection, external-engine health reachability, app-owned Core process launch/restart/stop, first-run config creation, native path-picker behavior, real-data shell, navigation, task/log rendering, metadata call ledger tab (list, detail, source labels, error display, folder button state), system-locale Chinese/English switching, model download tables, and the copyable AI guide.
+- Core: **95 tests** (`npm test`) — official A surface, auth, streaming, CORS; engine startup/reuse/version checks with and without profiles; hot-swappable checkpoint fingerprinting and request `model` injection (including same-PID profile switching, caller-model precedence, remix exemption, fallback for non-standard checkpoint folders, and restart on `quant`/`text-encoder` changes); 3-strike health probing; nested-folder bare model filename resolution; bundled ffmpeg/ffprobe lookup and fallback; merging defaults; task error formatting and exit codes; agent semantic CLI; render profile merging; config API hot-apply and redaction; portable config and first-run paths; shutdown; sidecar/CLI lifecycle; `use_required` diagnostics and explicit-profile passthrough; cross-profile artifact harvest and cache retrieval; call ledger persistence/delivery paths; headerless video-read anti-ping-pong routing.
+- Flutter: **44 tests** — Core API client and error parsing, profile use tags and editor behavior, profile startup-argument parsing for LoRA/custom sigma, dashboard layout, config-based connection (including installer `installed.ini` private portable config rule), external-engine health reachability, app-owned Core process launch/restart/stop, first-run config creation, native path-picker behavior, desktop preferences and update checker, real-data shell, navigation, task/log rendering, metadata call ledger tab, system-locale Chinese/English switching, model download tables, and the copyable AI guide.
 
 The installed Tela 0.5.26 engine has also been smoke-tested against Core:
 
@@ -381,9 +402,9 @@ Tela Core is licensed under **GPL-3.0-only**; see [LICENSE](LICENSE). Third-part
 ## Current boundaries
 
 - A stays a gateway to Tela's official serve semantics; it does not introduce a second async image/video job API.
-- Profile/runtime switching can restart the managed serve process. Finished video/image outputs are harvested into Core's cache before shutdown, but unarchived Remix source jobs and live previews from the previous runtime are not carried over.
+- Process-level profile/runtime switching (different `quant`/`text-encoder`/`preset` startup flags, or non-standard/nested checkpoint folders) can restart the managed serve process. Finished video/image outputs are harvested into Core's cache before shutdown, but unarchived Remix source jobs and live previews from the previous process runtime are not carried over. Checkpoint-only switches of top-level `diffusion_models/` models stay in one process.
 - B tasks take the exclusive gate and are serialized; `pull` and `doctor` also use that gate.
 - B task artifacts are whatever the official CLI produces; Core records logs/exit status only.
-- The Flutter UI is a management client. The full creative generation UI and deeper window chrome/tray integration are not part of the current phase.
-- The current desktop release is a portable ZIP; an installer with automatic Start Menu/desktop shortcuts is not included yet.
+- The Flutter UI is a management client and does not host a creative prompt/gallery UI.
+- Both a portable ZIP and a per-user offline Inno Setup installer are built locally; release installers are unsigned so Windows SmartScreen may prompt.
 - FlClash branding/assets are not used.

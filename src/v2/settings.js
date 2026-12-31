@@ -62,6 +62,42 @@ export function publicConfig(config, configPath = null) {
 /// Secret fields are preserved when omitted or explicitly null; sending an
 /// empty tela.apiKey clears that key. All other fields are validated by the
 /// regular schema validator before anything is persisted.
+/// Fields whose change cannot be safely applied to an already-running Core
+/// process in memory (bound HTTP socket, auth token, root stores, or engine
+/// listen topology). Everything else is applied in place on save.
+const CONFIG_RESTART_ONLY_PATHS = new Set([
+  'server.host',
+  'server.port',
+  'server.token',
+  'tela.mode',
+  'tela.host',
+  'tela.port',
+  'core.dataDir',
+])
+
+function cloneValue(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value))
+}
+
+/// Applies non-restart fields of a validated `next` config into the live
+/// `current` config object in place (preserving object identity so engine,
+/// task runner and server closures all observe the update).
+export function hotApplyConfig(current, next) {
+  const appliedFields = []
+  for (const section of ['server', 'tela', 'core']) {
+    const source = next[section] || {}
+    const target = current[section] || {}
+    for (const key of Object.keys(source)) {
+      const fieldPath = `${section}.${key}`
+      if (CONFIG_RESTART_ONLY_PATHS.has(fieldPath)) continue
+      if (JSON.stringify(current[section]?.[key]) === JSON.stringify(source[key])) continue
+      target[key] = cloneValue(source[key])
+      appliedFields.push(fieldPath)
+    }
+  }
+  return { appliedFields, restartRequired: JSON.stringify(next) !== JSON.stringify(current) }
+}
+
 export function mergeConfigPatch(current, patch, options = {}) {
   if (!isObject(patch)) {
     throw new CoreError('invalid_config', 'Config update must be a JSON object')

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -7,6 +8,7 @@ import 'app_shell.dart';
 import 'core_connection.dart';
 import 'core_launch.dart';
 import 'core_setup_screen.dart';
+import 'desktop_integration.dart';
 
 import 'tela_localizations.dart';
 
@@ -34,6 +36,28 @@ class _TelaCoreRootState extends State<TelaCoreRoot> {
     } else {
       _launchSpec = CoreLaunchSpec.discover(configPath: _connection.configPath);
     }
+    DesktopIntegration.instance.onQuitRequested = _handleDesktopQuit;
+    unawaited(DesktopIntegration.instance.initialize());
+  }
+
+  @override
+  void dispose() {
+    if (DesktopIntegration.instance.onQuitRequested == _handleDesktopQuit) {
+      DesktopIntegration.instance.onQuitRequested = null;
+    }
+    super.dispose();
+  }
+
+  Future<void> _handleDesktopQuit() async {
+    final runtime = _runtime;
+    if (runtime != null) {
+      try {
+        await runtime.stop();
+      } catch (_) {
+        // Force-quit fallback below still exits the process cleanly.
+      }
+    }
+    await DesktopIntegration.instance.confirmQuit();
   }
 
   Future<String?> _finishSetup() async {

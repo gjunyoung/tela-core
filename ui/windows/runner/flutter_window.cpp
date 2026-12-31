@@ -23,8 +23,11 @@ void RemoveNativeCaption(HWND window) {
 
 }  // namespace
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             bool start_hidden, UINT focus_message)
+    : project_(project),
+      start_hidden_(start_hidden),
+      focus_message_(focus_message) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -88,12 +91,17 @@ bool FlutterWindow::OnCreate() {
           result->NotImplemented();
         }
       });
+  desktop_shell_ = std::make_unique<DesktopShell>(
+      GetHandle(), flutter_controller_->engine()->messenger(), focus_message_);
+  desktop_shell_->set_start_hidden(start_hidden_);
+  desktop_shell_->InitializeTray();
+
   const HWND view = flutter_controller_->view()->GetNativeWindow();
   SetChildContent(view);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     RemoveNativeCaption(GetHandle());
-    this->Show();
+    if (!start_hidden_) this->Show();
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -105,6 +113,9 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (desktop_shell_) {
+    desktop_shell_.reset();
+  }
   if (gpu_channel_) {
     gpu_channel_->SetMethodCallHandler(nullptr);
     gpu_channel_ = nullptr;
@@ -128,6 +139,13 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (desktop_shell_) {
+    LRESULT desktop_result = 0;
+    if (desktop_shell_->HandleMessage(hwnd, message, wparam, lparam,
+                                      &desktop_result)) {
+      return desktop_result;
+    }
+  }
   if (message == WM_GETMINMAXINFO) {
     // Without the stock caption Windows otherwise maximizes to the whole
     // monitor, covering the taskbar. Keep the maximize box inside the work

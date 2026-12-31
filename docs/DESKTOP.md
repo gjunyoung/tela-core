@@ -77,10 +77,13 @@ If Core cannot start after config creation (bad Tela path, port conflict, etc.),
 
 ### Config lookup order (shared by Dart UI, Node Core and `tela-core` CLI)
 
-`--config` (CLI) or `TELACORE_CONFIG` wins. Otherwise:
-1. `<portableRoot>/config.json` if it exists (`portableRoot` = `TELA_CORE_ROOT_DIR` override, else package root next to `core/tela-core.exe`, else repository root in script mode);
-2. legacy `%USERPROFILE%\.tela\core\config.json` if it exists (**existing installations keep their old config unchanged after upgrade**);
-3. `<portableRoot>/config.json` (created by the wizard on a fresh install).
+`--config` (CLI) or `TELACORE_CONFIG` wins. Otherwise (Dart GUI):
+1. `<portableRoot>/config.json` if `<portableRoot>/installed.ini` (written by the Inno Setup installer at install end) exists — installer instances always default to their own private portable config even before the wizard creates it, never falling back to `~/.tela/core/config.json`;
+2. `<portableRoot>/config.json` if it exists (`portableRoot` = `TELA_CORE_ROOT_DIR` override, else package root next to `core/tela-core.exe`, else repository root in script mode);
+3. legacy `%USERPROFILE%\.tela\core\config.json` if it exists (portable ZIP / dev fallback for existing setups);
+4. `<portableRoot>/config.json` (created by the wizard on a fresh install).
+
+The GUI passes the resolved path to sidecar Core via `TELACORE_CONFIG`; `tela-core` CLI also finds `<portableRoot>/config.json` first once the wizard has written it.
 
 ### Portable mode (config outside `%USERPROFILE%\.tela\core`)
 
@@ -224,7 +227,7 @@ Use the `.cmd` wrapper if PowerShell's execution policy blocks `.ps1` scripts. T
 
 ### Offline full bundle with bundled Tela engine
 
-A prebuilt full offline bundle is published on [GitHub Releases](https://github.com/gjunyoung/tela-core/releases/latest) (`TelaCore-v0.5.1-win64-offline-full.zip` for v0.5.1 embeds Tela 0.6.2 `cu134` and `ffmpeg`/`ffprobe`) so end users can download the complete package directly without building locally.
+A prebuilt full offline bundle is published on [GitHub Releases](https://github.com/gjunyoung/tela-core/releases/latest) (`TelaCore-Setup-v0.6.0-win64-offline.exe` per-user installer and `TelaCore-v0.6.0-win64-offline-full.zip` portable ZIP for v0.6.0 embed Tela 0.6.2 `cu134` and `ffmpeg`/`ffprobe`) so end users can download the complete package directly without building locally.
 
 To build it locally yourself:
 
@@ -241,6 +244,29 @@ node scripts/build-offline-bundle.mjs --variant cu134 --tela-version 0.6.2
 - Bundles `ffmpeg.exe` and `ffprobe.exe` next to `engine\tela\bin\tela.exe` so image editing and video features work out of the box, with `FFMPEG-LICENSE-GPLv3.txt` and `FFMPEG-SOURCE-NOTICE.txt` placed in `engine\tela\`. Binaries are cached in `build\ffmpeg\`; on a fresh machine without that cache, supply them once via `--ffmpeg-dir <dir>` or `TELA_FFMPEG_DIR` (or have them on `PATH`). `telaChildEnv` also sets `TELA_FFMPEG`/`TELA_FFPROBE` automatically when those binaries sit next to the configured `tela.exe`.
 - Runs `npm run build:sidecar` and `flutter build windows --release --no-pub` (skip with `--skip-build`), assembles the release tree (`Tela Core.exe`, `core\tela-core.exe`, `engine\tela\`, `model\` skeleton with `model\README.txt`, `input\`, `output\`, licenses, and a root `PORTABLE-README.txt`), and creates `dist\TelaCore-offline-<variant>-v<version>.zip` plus a `.sha256` checksum file via `tar.exe` (relative paths only, empty folders kept).
 - Flags: `--engine-zip <path>` to reuse a local official zip, `--ffmpeg-dir <path>` to seed ffmpeg/ffprobe, `--skip-zip` to stop at the assembled `build\offline-staging` folder. `build\offline-staging` is kept by default for direct testing (`--clean-staging` deletes it after zipping); on rebuilds an existing staging/extract folder is renamed aside instead of bulk-deleted.
+
+### Offline full installer (Inno Setup)
+
+`npm run build:installer` (script `scripts/build-installer.mjs`, Inno Setup definition `packaging/tela-core.iss`) builds a per-user Windows installer from the same offline full bundle with Tela 0.6.2 embedded:
+
+- Requires Inno Setup 6 `ISCC.exe` (plus its `Languages\ChineseSimplified.isl` community translation for the Simplified Chinese wizard). Resolution order: `--iscc <path>`, `ISCC_PATH` env, `build/tools/innosetup-6.7.4-runtime/ISCC.exe`, standard per-user/system Inno Setup install paths. To keep Inno portable without a system install, install it per-user into a `build/tools` subfolder with `/VERYSILENT /CURRENTUSER /NOICONS /DIR=<abs path>` and place `ChineseSimplified.isl` (from the official `jrsoftware/issrc` repo) into its `Languages/` folder. `build/tools/` is gitignored.
+- Rebuilds sidecar + Flutter Release + offline staging by default (pass `--skip-build` to reuse a fresh `build/offline-staging`). Refuses to package if runtime state (`config.json`, `core-data`, `cache`) leaked into staging.
+- Outputs `dist/TelaCore-Setup-v<version>-win64-offline.exe` (~563 MB) and its `.sha256` file.
+- Per-user install (`PrivilegesRequired=lowest`, no UAC prompt), default directory `%LOCALAPPDATA%\Programs\Tela Core` (writable, so portable `config.json` / `core-data/` / `model/` checks pass); the install dialog blocks `Program Files` targets because Core's portable root must be writable without elevation.
+- Auto-detects wizard language (Chinese Windows → Simplified Chinese, other → English), creates Start Menu shortcut and optional desktop icon, registers uninstall in Windows Apps list, uses Restart Manager (`CloseApplications=yes`) instead of force-killing processes.
+- **Private portable config for installed instances**: `ssPostInstall` writes `installed.ini` into `{app}` (excluded from `[Files]` copying). The desktop GUI's `defaultConfigPath()` treats `installed.ini` as an instruction to use `<installDir>\config.json` directly — never silently attaching to a pre-existing `%USERPROFILE%\.tela\core\config.json`. Portable data/model/cache/input/output folders therefore all live inside the install directory; if you want an existing external model library you just point `tela.modelsDir` at it (hot-applied, no Core restart). Portable ZIP and dev runs (no `installed.ini`) keep the legacy fallback order above.
+- **Uninstall preserves user data**: only setup-installed files are removed (the uninstaller deletes its own `installed.ini` marker). `config.json`, `core-data/`, `model/` contents, `input/`, `output/` and `cache/` are left untouched (`uninsneveruninstall` / no `[UninstallDelete]`). If an `HKCU\...\Run\TelaCore` startup value points to the uninstalled install's `Tela Core.exe`, the uninstaller removes that stale Run value only. Reinstalling into the same directory recreates `installed.ini` and picks the preserved `config.json` back up.
+
+### Tray, startup and updates in the desktop shell
+
+Implemented natively in the Windows runner (`desktop_shell.cpp/.h` on `tela_core/desktop` channel, no extra pub packages):
+
+- Tray icon is always shown while the app runs. Double-clicking it or picking 「打开 Tela Core」 restores the main window. Right-click menu: 「打开 Tela Core」, checkable 「开机自动启动」, and 「退出 Tela Core（停止托管引擎）」.
+- Close-to-tray is **on by default**: clicking the custom X button (or Alt+F4) posts `WM_CLOSE` which hides the window to the tray without stopping Core or Tela, so background agent calls keep working. Toggle 「关闭窗口时最小化到托盘」 in Settings → 「桌面与启动」 to restore exit-on-close (persisted in `%LOCALAPPDATA%\TelaCore\ui-settings.json`). Windows shutdown (`WM_QUERYENDSESSION`) never gets stuck in tray.
+- Tray 「退出」 sends `quitRequested` to Dart; `TelaCoreRoot` stops its owned `AppRuntime` (stopping owned Core, which drains/stops managed Tela) before calling `confirmQuit`. A 20-second native safety timer force-closes the window if shutdown stalls.
+- Auto-start toggle writes/deletes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\TelaCore` = `"\"<exe>\" --tray"` (no admin rights needed; default off). `--tray` / `--minimized` starts the window hidden in tray after login without flashing. Toggling from the tray menu notifies the Settings switch live via `autoStartChanged`.
+- Single-instance per install folder: a named mutex `Local\TelaCore.Desktop.<hash(exe dir)>` prevents two GUIs for the same install fighting over port 17870. Launching the shortcut again while in tray posts a broadcast focus message that restores the existing window and exits the second process with code 0. Pass `--allow-multiple` to bypass during isolated side-by-side testing. Installs in different folders (different exe paths) get different mutex scopes.
+- Settings → 「检查更新」 queries GitHub's latest release endpoint with a 6-second timeout, compares versions numerically, shows release notes when a newer version exists, and opens the release page in the default browser via `ShellExecuteW`. It never replaces running executables silently and shows a manual Releases link when GitHub cannot be reached.
 
 ### Engine coexistence and port conflicts
 
@@ -266,7 +292,7 @@ The native Windows build was verified on Windows 11 25H2 with Flutter 3.50.3 and
 - `ui\tool\package_windows.cmd` produced the release directory and `dist\TelaCore-win64.zip`.
 - The real desktop app displayed the first-run wizard and management shell.
 - The app started the bundled Core sidecar, and Core started a real managed Tela 0.5.26 engine.
-- Closing the window stopped Core and Tela; no processes were left behind.
+- Closing the window stops Core and Tela when close-to-tray is disabled (and on tray Quit / shutdown); with the default close-to-tray enabled, X hides to the tray and leaves Core running by design.
 
 Flutter analysis, widget tests, the Dart Core process lifecycle tests and the standalone sidecar smoke test continue to pass.
 
@@ -274,7 +300,8 @@ The project created by `flutter create` includes a web directory, but current `p
 
 ## Current UI boundaries
 
-- Tray integration, an installer and packaging metadata are not implemented yet.
+- Per-user Inno Setup installer, Win32 system tray (close-to-tray, tray menu, auto-start), single-instance-per-folder and a manual check-for-updates button are implemented.
+- The installer is not code-signed with an Authenticode certificate yet (Windows SmartScreen may show an unknown-publisher prompt on first run); MSIX / Microsoft Store packaging is not implemented.
 - The UI follows the operating system language and ships with Simplified Chinese and English labels; other system languages fall back to English. Theme colors follow prism_ui's Material You-style API with a fixed blue seed.
 - The creative generation UI is intentionally deferred.
 - The UI controls Tela model configuration through Core profiles; it does not configure Tela model files inside Flutter.

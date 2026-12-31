@@ -24,6 +24,9 @@ test('model asset scan lists installed model components', async (t) => {
   t.after(() => rm(root, { recursive: true, force: true }))
   await writeAsset(path.join(root, 'diffusion_models', 'h3', 'h3-image.safetensors'))
   await writeAsset(path.join(root, 'diffusion_models', 'video.safetensors'))
+  await writeAsset(path.join(root, 'checkpoints', 'alt', 'ckpt.safetensors'))
+  await writeAsset(path.join(root, 'unet', 'unet-model.safetensors'))
+  await writeFile(path.join(root, 'unet', 'weights.gguf'), 'not a gguf asset')
   await writeAsset(path.join(root, 'diffusion_models', 'seedvr2', 'seedvr2_7b_int8_convrot.safetensors'))
   await writeAsset(path.join(root, 'text_encoders', 'te.safetensors'))
   await writeAsset(path.join(root, 'loras', 'style', 'lora.safetensors'))
@@ -37,12 +40,17 @@ test('model asset scan lists installed model components', async (t) => {
   assert.deepEqual(
     assets.models.map((item) => item.name),
     [
+      'alt/ckpt.safetensors',
       'h3/h3-image.safetensors',
       'seedvr2/seedvr2_7b_int8_convrot.safetensors',
+      'unet-model.safetensors',
       'video.safetensors',
     ],
   )
-  assert.equal(assets.models[0].path, path.join(root, 'diffusion_models', 'h3', 'h3-image.safetensors'))
+  assert.equal(
+    assets.models.find((item) => item.name === 'h3/h3-image.safetensors')?.path,
+    path.join(root, 'diffusion_models', 'h3', 'h3-image.safetensors'),
+  )
   assert.deepEqual(assets.textEncoders.map((item) => item.name), ['te.safetensors'])
   assert.deepEqual(assets.loras.map((item) => item.name), ['style/lora.safetensors'])
   assert.deepEqual(assets.vaes.map((item) => item.name), ['vae.safetensors'])

@@ -4,6 +4,8 @@ import path from 'node:path'
 
 const ASSET_DIRS = [
   ['models', 'diffusion_models'],
+  ['models', 'checkpoints'],
+  ['models', 'unet'],
   ['textEncoders', 'text_encoders'],
   ['loras', 'loras'],
   ['vaes', 'vae'],
@@ -42,11 +44,19 @@ export async function scanModelAssets(modelsDir = '') {
     latentUpscalers: [],
   }
   if (!modelsDir) return result
+  const seenByCategory = Object.fromEntries(Object.keys(result).filter((key) => Array.isArray(result[key])).map((key) => [key, new Set()]))
   for (const [key, folder] of ASSET_DIRS) {
     const files = []
     await scanDirectory(path.join(modelsDir, folder), '', files)
-    files.sort((left, right) => left.name.localeCompare(right.name))
-    result[key] = files
+    const seen = seenByCategory[key]
+    for (const file of files) {
+      if (seen.has(file.path)) continue
+      seen.add(file.path)
+      result[key].push(file)
+    }
+  }
+  for (const key of Object.keys(seenByCategory)) {
+    result[key].sort((left, right) => left.name.localeCompare(right.name))
   }
   const knownPaths = new Set(result.upscalers.map((item) => item.path))
   for (const model of result.models) {

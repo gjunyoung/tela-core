@@ -1,6 +1,6 @@
 {
   "name": "tela-core",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "license": "GPL-3.0-only",
   "type": "module",
   "description": "Unofficial local control plane, agent CLI and desktop manager for the sfumato-ai/tela inference engine.",
@@ -32,6 +32,7 @@
     "build:guide": "node scripts/build-agent-guide.mjs",
     "build:sidecar": "node scripts/build-sidecar.mjs",
     "build:offline": "node scripts/build-offline-bundle.mjs",
+    "build:installer": "node scripts/build-installer.mjs",
     "smoke:sidecar": "node scripts/smoke-sidecar.mjs",
     "prepack": "node scripts/build-agent-guide.mjs"
   },

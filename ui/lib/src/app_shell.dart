@@ -15,6 +15,7 @@ import 'core_api.dart';
 import 'core_connection.dart';
 import 'core_controller.dart';
 import 'core_launch.dart';
+import 'desktop_integration.dart';
 import 'engine_toggle.dart';
 import 'form_validation.dart';
 import 'gpu_telemetry.dart';
@@ -23,6 +24,7 @@ import 'path_picker.dart';
 import 'profile_startup_args.dart';
 import 'tela_detection.dart';
 import 'tela_glyphs.dart';
+import 'update_checker.dart';
 import 'tela_sidebar.dart';
 import 'tela_surface.dart';
 import 'tela_ai_guide.dart';
@@ -412,13 +414,9 @@ class _ProfilesPageState extends State<_ProfilesPage> {
     final initial =
         (_nested(controller.config?.config, ['tela', 'modelsDir']) ?? '')
             .toString();
-    final restart = widget.runtime?.canRestart == true;
     final next = await showFloatingDialog<String>(
       context: context,
-      child: _ModelDirectoryDialog(
-        initialPath: initial,
-        restartAfterSave: restart,
-      ),
+      child: _ModelDirectoryDialog(initialPath: initial),
     );
     if (next == null || !mounted) return;
     final value = next.trim();
@@ -427,13 +425,9 @@ class _ProfilesPageState extends State<_ProfilesPage> {
       'tela': {'modelsDir': value},
     });
     if (!mounted || !saved) return;
-    if (restart) {
-      await widget.runtime!.restart();
-      if (!mounted) return;
-      _showAppBanner(context, tr('模型目录已更新'));
-    } else {
-      _showAppBanner(context, tr('模型目录已保存，重启服务后生效'));
-    }
+    await controller.refreshModelAssets();
+    if (!mounted) return;
+    _showAppBanner(context, tr('模型目录已更新并立即生效'));
   }
 
   CoreProfile? _profileById(String id) {
@@ -634,14 +628,87 @@ class _ProfilesPageState extends State<_ProfilesPage> {
   }
 }
 
+class _UpdateResultDialog extends StatelessWidget {
+  const _UpdateResultDialog({required this.result});
+
+  final UpdateCheckResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    switch (result.state) {
+      case UpdateCheckState.updateAvailable:
+        final notes = (result.releaseNotes ?? '').trim();
+        return AlertDialog(
+          title: tr('发现新版本 v{version}', {
+            'version': result.latestVersion ?? '',
+          }),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(tr('稍后')),
+            ),
+            TextButton(
+              key: const Key('open-update-url'),
+              onPressed: () {
+                Navigator.of(context).pop();
+                unawaited(
+                  DesktopIntegration.instance.openUrl(result.releaseUrl),
+                );
+              },
+              child: Text(tr('前往下载')),
+            ),
+          ],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280),
+            child: notes.isEmpty
+                ? Text(tr('有新版本可用，可前往 GitHub Releases 下载安装包。'))
+                : SingleChildScrollView(child: Text(notes)),
+          ),
+        );
+      case UpdateCheckState.upToDate:
+        return AlertDialog(
+          title: tr('当前已是最新版本'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(tr('好的')),
+            ),
+          ],
+          child: Text(
+            tr('当前版本 v{version} 已是最新。', {'version': result.currentVersion}),
+          ),
+        );
+      case UpdateCheckState.unavailable:
+        return AlertDialog(
+          title: tr('暂时无法检查更新'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(tr('关闭')),
+            ),
+            TextButton(
+              key: const Key('open-releases-page'),
+              onPressed: () {
+                Navigator.of(context).pop();
+                unawaited(
+                  DesktopIntegration.instance.openUrl(
+                    UpdateChecker.fallbackReleaseUrl,
+                  ),
+                );
+              },
+              child: Text(tr('打开 Releases 页面')),
+            ),
+          ],
+          child: Text(tr('无法连接 GitHub 查询最新版本，可能是网络原因。你也可以手动前往 Releases 页面查看。')),
+        );
+    }
+  }
+}
+
 class _ModelDirectoryDialog extends StatefulWidget {
-  const _ModelDirectoryDialog({
-    required this.initialPath,
-    required this.restartAfterSave,
-  });
+  const _ModelDirectoryDialog({required this.initialPath});
 
   final String initialPath;
-  final bool restartAfterSave;
 
   @override
   State<_ModelDirectoryDialog> createState() => _ModelDirectoryDialogState();
@@ -673,7 +740,7 @@ class _ModelDirectoryDialogState extends State<_ModelDirectoryDialog> {
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_pathController.text),
-          child: Text(widget.restartAfterSave ? tr('保存并重启 Core') : tr('保存')),
+          child: Text(tr('保存')),
         ),
       ],
       child: TelaPathField(
@@ -3785,6 +3852,11 @@ class _SettingsPageState extends State<_SettingsPage> {
   bool _formInitialized = false;
   bool _restarting = false;
   Map<String, String> _errors = const {};
+  bool _closeToTray = DesktopIntegration.instance.closeToTray;
+  bool _autoStart = false;
+  bool _autoStartLoading = true;
+  bool _autoStartBusy = false;
+  bool _checkingUpdate = false;
 
   CoreController get controller => widget.controller;
 
@@ -3795,10 +3867,108 @@ class _SettingsPageState extends State<_SettingsPage> {
       _formInitialized = true;
     }
     _syncFromConfig();
+    DesktopIntegration.instance.onAutoStartChanged = (enabled) {
+      if (mounted) setState(() => _autoStart = enabled);
+    };
+    unawaited(_loadDesktopSettings());
+  }
+
+  Future<void> _loadDesktopSettings() async {
+    final autoStart = await DesktopIntegration.instance.isAutoStartEnabled();
+    if (!mounted) return;
+    setState(() {
+      _closeToTray = DesktopIntegration.instance.closeToTray;
+      if (autoStart != null) _autoStart = autoStart;
+      _autoStartLoading = false;
+    });
+  }
+
+  Future<void> _setCloseToTray(bool value) async {
+    setState(() => _closeToTray = value);
+    await DesktopIntegration.instance.setCloseToTray(value);
+  }
+
+  Future<void> _setAutoStart(bool value) async {
+    if (_autoStartBusy) return;
+    setState(() => _autoStartBusy = true);
+    final ok = await DesktopIntegration.instance.setAutoStart(value);
+    if (!mounted) return;
+    setState(() {
+      if (ok) _autoStart = value;
+      _autoStartBusy = false;
+    });
+    if (!ok) _showAppBanner(context, tr('设置开机自启动失败，请检查系统权限'));
+  }
+
+  Future<void> _checkUpdates() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    final currentVersion = controller.status?.version ?? '';
+    final result = await UpdateChecker().check(currentVersion: currentVersion);
+    if (!mounted) return;
+    setState(() => _checkingUpdate = false);
+    await showFloatingDialog<void>(
+      context: context,
+      child: _UpdateResultDialog(result: result),
+    );
+  }
+
+  Widget _buildDesktopCard(BuildContext context) {
+    return TelaCard(
+      inert: true,
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(tr('桌面与启动'), style: telaCardTitleStyle(context)),
+          const SizedBox(height: 8),
+          ListRow(
+            padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 6),
+            title: Text(tr('关闭窗口时最小化到托盘')),
+            subtitle: Text(tr('开启后点右上角 X 仅隐藏到右下角托盘，Core 与引擎继续运行；右键托盘图标可彻底退出')),
+            trailing: Switch(
+              key: const Key('close-to-tray-toggle'),
+              value: _closeToTray,
+              onChanged: _setCloseToTray,
+            ),
+          ),
+          ListRow(
+            padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 6),
+            title: Text(tr('开机自动启动 Tela Core')),
+            subtitle: Text(tr('登录 Windows 后自动在托盘后台启动，不弹出主窗口（与托盘右键菜单联动）')),
+            trailing: Switch(
+              key: const Key('auto-start-toggle'),
+              value: _autoStart,
+              onChanged: _autoStartLoading || _autoStartBusy
+                  ? null
+                  : _setAutoStart,
+            ),
+          ),
+          const SizedBox(height: 4),
+          ListRow(
+            padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 6),
+            title: Text(tr('软件更新')),
+            subtitle: Text(
+              controller.status?.version != null
+                  ? tr('当前版本 v{version}', {
+                      'version': controller.status!.version,
+                    })
+                  : tr('检查 GitHub Releases 是否有新版本'),
+            ),
+            trailing: OutlinedButton(
+              key: const Key('check-update-button'),
+              onPressed: _checkingUpdate ? null : _checkUpdates,
+              child: Text(_checkingUpdate ? tr('正在检查…') : tr('检查更新')),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   void dispose() {
+    DesktopIntegration.instance.onAutoStartChanged = null;
     _exeController.dispose();
     _modelsDirController.dispose();
     _workDirController.dispose();
@@ -3903,7 +4073,13 @@ class _SettingsPageState extends State<_SettingsPage> {
     if (!mounted) return;
     if (saved) {
       setState(_syncFromConfig);
-      _showAppBanner(context, tr('配置已保存（下次命令立即生效）'));
+      await controller.refreshModelAssets();
+      if (!mounted) return;
+      if (controller.config?.restartRequired == true) {
+        _showAppBanner(context, tr('已保存；启动方式等改动需点击上方「重启服务」后生效'));
+      } else {
+        _showAppBanner(context, tr('配置已保存并立即生效'));
+      }
     }
   }
 
@@ -4167,6 +4343,8 @@ class _SettingsPageState extends State<_SettingsPage> {
             const SizedBox(height: _sectionGap),
             _ErrorBanner(message: message),
           ],
+          const SizedBox(height: _sectionGap),
+          _buildDesktopCard(context),
           const SizedBox(height: _sectionGap),
           TelaCard(
             inert: true,

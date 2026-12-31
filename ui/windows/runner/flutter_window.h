@@ -8,6 +8,7 @@
 
 #include <memory>
 
+#include "desktop_shell.h"
 #include "gpu_telemetry_channel.h"
 #include "path_picker_channel.h"
 #include "win32_window.h"
@@ -16,7 +17,8 @@
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  explicit FlutterWindow(const flutter::DartProject& project,
+                         bool start_hidden = false, UINT focus_message = 0);
   virtual ~FlutterWindow();
 
  protected:
@@ -45,6 +47,11 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       gpu_channel_;
 
+  // Native tray icon / close-to-tray / autostart shell.
+  std::unique_ptr<DesktopShell> desktop_shell_;
+
+  bool start_hidden_ = false;
+  UINT focus_message_ = 0;
   bool last_maximized_ = false;
 };
 
